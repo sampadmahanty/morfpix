@@ -10,6 +10,7 @@ pub enum ImageFormat {
     Gif,
     Avif,
     Jxl,
+    Svg,
     Unknown,
 }
 
@@ -23,6 +24,7 @@ impl ImageFormat {
             ImageFormat::Gif => "gif",
             ImageFormat::Avif => "avif",
             ImageFormat::Jxl => "jxl",
+            ImageFormat::Svg => "svg",
             ImageFormat::Unknown => "bin",
         }
     }
@@ -37,12 +39,17 @@ impl ImageFormat {
             "gif" => ImageFormat::Gif,
             "avif" => ImageFormat::Avif,
             "jxl" => ImageFormat::Jxl,
+            "svg" => ImageFormat::Svg,
             _ => ImageFormat::Unknown,
         }
     }
 
     pub fn is_supported(&self) -> bool {
         !matches!(self, ImageFormat::Unknown)
+    }
+
+    pub fn can_encode(&self) -> bool {
+        !matches!(self, ImageFormat::Svg | ImageFormat::Unknown)
     }
 
     pub fn to_image_format(&self) -> Option<image::ImageFormat> {
@@ -471,6 +478,10 @@ mod tests {
         assert_eq!(ImageFormat::from_extension(".avif"), ImageFormat::Avif);
         assert_eq!(ImageFormat::from_extension(".jpg"), ImageFormat::Jpeg);
         assert_eq!(ImageFormat::from_extension(".jxl"), ImageFormat::Jxl);
+        assert_eq!(ImageFormat::from_extension(".svg"), ImageFormat::Svg);
+        assert_eq!(ImageFormat::from_extension("SVG"), ImageFormat::Svg);
         assert_eq!(ImageFormat::from_extension("png"), ImageFormat::Png);
+        assert!(ImageFormat::Svg.is_supported());
+        assert!(!ImageFormat::Svg.can_encode());
     }
 }

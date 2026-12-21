@@ -87,6 +87,7 @@ pub fn print_help(styler: &Styler, cmd_name: &str) {
     println!("{}", styler.bold("OPTIONS:"));
     println!("    -o, --output <PATH>      Output file (single) or directory (batch)");
     println!("    -f, --format <FORMAT>    Target format: jpeg, png, webp, gif, bmp, avif, jxl");
+    println!("                             (SVG is supported as an input format; defaults to PNG output)");
     println!("    -q, --quality <1-100>    Quality for JPEG, WebP, and AVIF (default: 80)");
     println!(
         "        --baseline           Encode baseline (sequential) JPEG instead of progressive"

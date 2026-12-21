@@ -15,7 +15,7 @@ use std::time::Instant;
 use ui::{format_bytes, print_batch_summary, print_help, print_result, BatchItemResult, Styler};
 
 const SUPPORTED_EXTENSIONS: &[&str] = &[
-    "jpg", "jpeg", "jfif", "png", "apng", "webp", "bmp", "gif", "avif", "jxl",
+    "jpg", "jpeg", "jfif", "png", "apng", "webp", "bmp", "gif", "avif", "jxl", "svg",
 ];
 
 struct CliArgs {
@@ -227,6 +227,13 @@ fn parse_args(args: &[String], styler: &Styler, cmd_name: &str) -> Option<CliArg
                     missing_value(arg, styler);
                 }
                 let format = ImageFormat::from_extension(&args[i]);
+                if format == ImageFormat::Svg {
+                    eprintln!(
+                        "{} SVG output encoding is not supported; SVG is supported as an input format only. Supported output formats: jpeg, png, webp, gif, bmp, avif, jxl",
+                        styler.red("Error:")
+                    );
+                    std::process::exit(1);
+                }
                 if !format.is_supported() {
                     eprintln!(
                         "{} Unsupported format '{}'. Supported formats: jpeg, png, webp, gif, bmp, avif, jxl",

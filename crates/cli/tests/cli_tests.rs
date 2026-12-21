@@ -1840,3 +1840,85 @@ fn test_cli_resize_batch_directory() {
     let _ = std::fs::remove_dir_all(&test_dir);
     let _ = std::fs::remove_dir_all(&out_dir);
 }
+
+#[test]
+fn test_cli_converts_svg_to_png_by_default_and_supports_resize() {
+    let test_dir = std::env::temp_dir().join("morfpix_test_svg");
+    let _ = std::fs::remove_dir_all(&test_dir);
+    std::fs::create_dir_all(&test_dir).unwrap();
+
+    let svg_path = test_dir.join("icon.svg");
+    let svg = br##"<svg xmlns="http://www.w3.org/2000/svg" width="64" height="32">
+        <rect width="64" height="32" fill="#3366ff"/>
+    </svg>"##;
+    std::fs::write(&svg_path, svg).unwrap();
+
+    // Default output format for SVG input should be PNG
+    let output = Command::new(get_bin_path())
+        .arg(&svg_path)
+        .output()
+        .expect("Failed to execute morfpix");
+    assert!(
+        output.status.success(),
+        "SVG default conversion failed: {}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    let default_out = test_dir.join("icon.png");
+    assert!(default_out.exists());
+    let bytes = std::fs::read(&default_out).unwrap();
+    assert_eq!(
+        morfpix_engine::detect_format(&bytes),
+        morfpix_engine::ImageFormat::Png
+    );
+    assert_eq!(
+        morfpix_engine::read_image_dimensions(&bytes),
+        Some((64, 32))
+    );
+
+    // Explicit WebP output with resize
+    let resized_out = test_dir.join("icon-resized.webp");
+    let output = Command::new(get_bin_path())
+        .arg(&svg_path)
+        .arg("-f")
+        .arg("webp")
+        .arg("--width")
+        .arg("128")
+        .arg("-o")
+        .arg(&resized_out)
+        .output()
+        .expect("Failed to execute morfpix");
+    assert!(
+        output.status.success(),
+        "SVG resize conversion failed: {}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    let webp_bytes = std::fs::read(&resized_out).unwrap();
+    assert_eq!(
+        morfpix_engine::detect_format(&webp_bytes),
+        morfpix_engine::ImageFormat::WebP
+    );
+    assert_eq!(
+        morfpix_engine::read_image_dimensions(&webp_bytes),
+        Some((128, 64))
+    );
+
+    let _ = std::fs::remove_dir_all(&test_dir);
+}
+
+#[test]
+fn test_cli_rejects_svg_as_output_format() {
+    let fixture = get_fixture_path("sample-photo.png");
+    let output = Command::new(get_bin_path())
+        .arg(&fixture)
+        .arg("-f")
+        .arg("svg")
+        .output()
+        .expect("Failed to execute morfpix");
+    assert!(!output.status.success());
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert!(
+        stderr.contains("SVG output encoding is not supported"),
+        "Unexpected stderr: {}",
+        stderr
+    );
+}

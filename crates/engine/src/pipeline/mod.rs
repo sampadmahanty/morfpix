@@ -248,6 +248,7 @@ pub fn read_image_dimensions(data: &[u8]) -> Option<(u32, u32)> {
             .ok()
             .map(|d| d.dimensions()),
         ImageFormat::Avif => oxideav_avif::info(data).ok().map(|i| (i.width, i.height)),
+        ImageFormat::Svg => decode::read_svg_dimensions(data),
         _ => ImageReader::new(Cursor::new(data))
             .with_guessed_format()
             .ok()
@@ -310,28 +311,43 @@ pub fn convert(
         );
     }
 
-    let mut img = decode::decode_image_with_format(data, input_format)?;
+    let img = if input_format == ImageFormat::Svg {
+        let (target_w, target_h) = options
+            .resize
+            .as_ref()
+            .map(|r| (r.width, r.height))
+            .unwrap_or((None, None));
+        decode::decode_svg(data, target_w, target_h)?
+    } else {
+        let mut decoded = decode::decode_image_with_format(data, input_format)?;
+        if let Some(ref resize_opts) = options.resize {
+            let (orig_w, orig_h) = decoded.dimensions();
+            let (target_w, target_h) =
+                calculate_resize_dimensions(orig_w, orig_h, resize_opts.width, resize_opts.height)?;
 
-    if let Some(ref resize_opts) = options.resize {
-        let (orig_w, orig_h) = img.dimensions();
-        let (target_w, target_h) =
-            calculate_resize_dimensions(orig_w, orig_h, resize_opts.width, resize_opts.height)?;
-
-        if target_w != orig_w || target_h != orig_h {
-            img = img.resize_exact(target_w, target_h, resize_opts.filter.to_filter_type());
+            if target_w != orig_w || target_h != orig_h {
+                decoded =
+                    decoded.resize_exact(target_w, target_h, resize_opts.filter.to_filter_type());
+            }
         }
-    }
+        decoded
+    };
 
     let (width, height) = img.dimensions();
 
-    let output_format = options.format.unwrap_or(if input_format.is_supported() {
+    let output_format = options.format.unwrap_or(if input_format.can_encode() {
         input_format
     } else {
         ImageFormat::Png
     });
 
-    if !output_format.is_supported() {
-        return Err("Unsupported output format".to_string());
+    if !output_format.can_encode() {
+        return Err(if output_format == ImageFormat::Svg {
+            "SVG output encoding is not supported; SVG is supported as an input format only"
+                .to_string()
+        } else {
+            "Unsupported output format".to_string()
+        });
     }
 
     let output = encode_image_with_options(

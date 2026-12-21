@@ -4,7 +4,9 @@ use image::{DynamicImage, ImageBuffer, ImageDecoder, ImageReader};
 use jxl_oxide::integration::JxlDecoder;
 use oxideav_avif::DecodeOptions;
 use qcms::{DataType, Intent, Profile, Transform};
+use resvg::{tiny_skia, usvg};
 use std::io::Cursor;
+use std::sync::OnceLock;
 
 pub const MAX_IMAGE_WIDTH: u32 = 16_384;
 pub const MAX_IMAGE_HEIGHT: u32 = 16_384;
@@ -39,6 +41,10 @@ pub fn decode_image(data: &[u8]) -> Result<DynamicImage, String> {
 }
 
 pub fn decode_image_with_format(data: &[u8], format: ImageFormat) -> Result<DynamicImage, String> {
+    if format == ImageFormat::Svg {
+        return decode_svg(data, None, None);
+    }
+
     let (mut img, orientation, icc_profile) = match format {
         ImageFormat::Jxl => decode_jxl(data)?,
         ImageFormat::Avif => decode_avif(data)?,
@@ -52,6 +58,87 @@ pub fn decode_image_with_format(data: &[u8], format: ImageFormat) -> Result<Dyna
     }
 
     Ok(img)
+}
+
+fn svg_font_resolver() -> &'static usvg::FontdbResolver {
+    static RESOLVER: OnceLock<usvg::FontdbResolver> = OnceLock::new();
+    RESOLVER.get_or_init(usvg::FontdbResolver::system)
+}
+
+fn parse_svg_tree(data: &[u8]) -> Result<usvg::Tree, String> {
+    let options = usvg::Options::default();
+    let resolvers = usvg::Resolvers {
+        font: svg_font_resolver(),
+        ..usvg::Resolvers::default()
+    };
+    usvg::Tree::from_data(data, &options, &resolvers)
+        .map_err(|e| format!("Failed to parse SVG image: {}", e))
+}
+
+fn svg_intrinsic_dimensions(tree: &usvg::Tree) -> Result<(u32, u32), String> {
+    let size = tree.size();
+    let w = size.width();
+    let h = size.height();
+    if !w.is_finite() || !h.is_finite() || w <= 0.0 || h <= 0.0 {
+        return Err("SVG image has invalid or zero intrinsic dimensions".to_string());
+    }
+    Ok((w.ceil().max(1.0) as u32, h.ceil().max(1.0) as u32))
+}
+
+pub(super) fn read_svg_dimensions(data: &[u8]) -> Option<(u32, u32)> {
+    let tree = parse_svg_tree(data).ok()?;
+    svg_intrinsic_dimensions(&tree).ok()
+}
+
+pub(super) fn decode_svg(
+    data: &[u8],
+    target_width: Option<u32>,
+    target_height: Option<u32>,
+) -> Result<DynamicImage, String> {
+    let tree = parse_svg_tree(data)?;
+    let (orig_w, orig_h) = svg_intrinsic_dimensions(&tree)?;
+
+    let (render_w, render_h) = if target_width.is_some() || target_height.is_some() {
+        super::calculate_resize_dimensions(orig_w, orig_h, target_width, target_height)?
+    } else {
+        validate_dimensions(orig_w, orig_h)?;
+        (orig_w, orig_h)
+    };
+
+    let alloc_bytes = (render_w as u64)
+        .saturating_mul(render_h as u64)
+        .saturating_mul(4);
+    if alloc_bytes > MAX_IMAGE_ALLOC {
+        return Err(format!(
+            "SVG raster buffer ({} bytes) exceeds maximum allowed allocation ({} bytes)",
+            alloc_bytes, MAX_IMAGE_ALLOC
+        ));
+    }
+
+    let mut pixmap = tiny_skia::Pixmap::new(render_w, render_h)
+        .ok_or_else(|| format!("Failed to allocate SVG pixel buffer ({render_w}x{render_h})"))?;
+
+    let scale_x = render_w as f32 / tree.size().width();
+    let scale_y = render_h as f32 / tree.size().height();
+    let transform = tiny_skia::Transform::from_scale(scale_x, scale_y);
+
+    resvg::render(&tree, transform, &mut pixmap.as_mut());
+
+    // tiny-skia outputs premultiplied RGBA8; convert to straight RGBA8 for DynamicImage.
+    let mut pixels = pixmap.take();
+    for px in pixels.chunks_exact_mut(4) {
+        let a = px[3];
+        if a > 0 && a < 255 {
+            let af = a as f32 / 255.0;
+            px[0] = (px[0] as f32 / af).round().clamp(0.0, 255.0) as u8;
+            px[1] = (px[1] as f32 / af).round().clamp(0.0, 255.0) as u8;
+            px[2] = (px[2] as f32 / af).round().clamp(0.0, 255.0) as u8;
+        }
+    }
+
+    let rgba = image::RgbaImage::from_raw(render_w, render_h, pixels)
+        .ok_or_else(|| "Failed to build RGBA image from rasterized SVG".to_string())?;
+    Ok(DynamicImage::ImageRgba8(rgba))
 }
 
 fn decode_general(

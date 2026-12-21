@@ -54,6 +54,10 @@ pub fn encode_image_with_options(
         ImageFormat::Gif => gif::encode(img, gif),
         ImageFormat::Avif => avif::encode(img, quality, avif),
         ImageFormat::Jxl => jxl::encode(img, jxl),
+        ImageFormat::Svg => Err(
+            "SVG output encoding is not supported; SVG is supported as an input format only"
+                .to_string(),
+        ),
         ImageFormat::Unknown => Err("unsupported output format".to_string()),
     }
 }
