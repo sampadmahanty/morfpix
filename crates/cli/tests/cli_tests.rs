@@ -41,7 +41,7 @@ fn test_cli_short_cmd_mpix() {
 
     assert!(output.status.success());
     let stdout = String::from_utf8_lossy(&output.stdout);
-    assert!(stdout.contains("morfpix 1.1.0"));
+    assert!(stdout.contains("morfpix 1.2.0"));
 
     let help_output = Command::new(get_short_bin_path())
         .arg("--help")
@@ -102,7 +102,7 @@ fn test_cli_version() {
 
     assert!(output.status.success());
     let stdout = String::from_utf8_lossy(&output.stdout);
-    assert!(stdout.contains("morfpix 1.1.0"));
+    assert!(stdout.contains("morfpix 1.2.0"));
 }
 
 #[test]
