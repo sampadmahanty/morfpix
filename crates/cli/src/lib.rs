@@ -1,7 +1,9 @@
+mod pdf;
 mod ui;
 
 use morfpix_engine::{
-    convert_with_base_dir, estimate_memory_from_header, estimate_memory_usage_with_options,
+    calculate_max_scale_dimensions, convert_rgba8, convert_with_base_dir, detect_format,
+    estimate_memory_from_header, estimate_memory_usage_with_options, read_image_dimensions,
     AvifAlphaMode, AvifBitDepth, AvifColorModel, BmpBitsPerPixel, ConversionOptions, GifRepeat,
     ImageFormat, JpegSubsampling, ResizeFilter, ResizeOptions, MAX_IMAGE_HEIGHT, MAX_IMAGE_PIXELS,
     MAX_IMAGE_WIDTH, MAX_INPUT_FILE_SIZE, MAX_REASONABLE_MEMORY_ESTIMATE, MAX_SVG_SCALE,
@@ -15,7 +17,7 @@ use std::time::Instant;
 use ui::{format_bytes, print_batch_summary, print_help, print_result, BatchItemResult, Styler};
 
 const SUPPORTED_EXTENSIONS: &[&str] = &[
-    "jpg", "jpeg", "jfif", "png", "apng", "webp", "bmp", "gif", "avif", "jxl", "svg", "svgz",
+    "jpg", "jpeg", "jfif", "png", "apng", "webp", "bmp", "gif", "avif", "jxl", "svg", "svgz", "pdf",
 ];
 
 struct CliArgs {
@@ -24,6 +26,9 @@ struct CliArgs {
     options: ConversionOptions,
     jobs: Option<usize>,
     explicit_threads: bool,
+    pages: Option<String>,
+    explicit_scale: bool,
+    scale_max: bool,
 }
 
 struct InputFile {
@@ -189,6 +194,9 @@ fn parse_args(args: &[String], styler: &Styler, cmd_name: &str) -> Option<CliArg
     let mut options = ConversionOptions::default();
     let mut jobs = None;
     let mut explicit_threads = false;
+    let mut pages: Option<String> = None;
+    let mut explicit_scale = false;
+    let mut scale_max = false;
     let mut only_inputs = false;
     let mut resize_width: Option<u32> = None;
     let mut resize_height: Option<u32> = None;
@@ -225,6 +233,14 @@ fn parse_args(args: &[String], styler: &Styler, cmd_name: &str) -> Option<CliArg
                 i += 1;
                 if i >= args.len() {
                     missing_value(arg, styler);
+                }
+                let raw_fmt = args[i].trim_start_matches('.').to_lowercase();
+                if raw_fmt == "pdf" {
+                    eprintln!(
+                        "{} PDF output encoding is not supported; PDF is supported as an input format only. Supported output formats: jpeg, png, webp, gif, bmp, avif, jxl",
+                        styler.red("Error:")
+                    );
+                    std::process::exit(1);
                 }
                 let format = ImageFormat::from_extension(&args[i]);
                 if format == ImageFormat::Svg {
@@ -614,31 +630,44 @@ fn parse_args(args: &[String], styler: &Styler, cmd_name: &str) -> Option<CliArg
                     }
                 };
             }
+            "--pages" => {
+                i += 1;
+                if i >= args.len() {
+                    missing_value(arg, styler);
+                }
+                pages = Some(args[i].clone());
+            }
             "--scale" | "--svg-scale" => {
                 i += 1;
                 if i >= args.len() {
                     missing_value(arg, styler);
                 }
-                match args[i].parse::<f32>() {
-                    Ok(scale) if scale.is_finite() && scale > 0.0 && scale <= MAX_SVG_SCALE => {
-                        options.svg.scale = scale;
-                    }
-                    Ok(scale) if scale.is_finite() && scale > MAX_SVG_SCALE => {
-                        eprintln!(
-                            "{} SVG scale factor ({}) exceeds maximum allowed limit ({})",
-                            styler.red("Error:"),
-                            scale,
-                            MAX_SVG_SCALE
-                        );
-                        std::process::exit(1);
-                    }
-                    _ => {
-                        eprintln!(
-                            "{} SVG scale factor must be a positive number between 0 and {}",
-                            styler.red("Error:"),
-                            MAX_SVG_SCALE
-                        );
-                        std::process::exit(1);
+                explicit_scale = true;
+                if args[i].eq_ignore_ascii_case("max") {
+                    scale_max = true;
+                } else {
+                    scale_max = false;
+                    match args[i].parse::<f32>() {
+                        Ok(scale) if scale.is_finite() && scale > 0.0 && scale <= MAX_SVG_SCALE => {
+                            options.svg.scale = scale;
+                        }
+                        Ok(scale) if scale.is_finite() && scale > MAX_SVG_SCALE => {
+                            eprintln!(
+                                "{} SVG scale factor ({}) exceeds maximum allowed limit ({})",
+                                styler.red("Error:"),
+                                scale,
+                                MAX_SVG_SCALE
+                            );
+                            std::process::exit(1);
+                        }
+                        _ => {
+                            eprintln!(
+                                "{} Scale factor must be 'max' or a positive number between 0 and {}",
+                                styler.red("Error:"),
+                                MAX_SVG_SCALE
+                            );
+                            std::process::exit(1);
+                        }
                     }
                 }
             }
@@ -698,6 +727,9 @@ fn parse_args(args: &[String], styler: &Styler, cmd_name: &str) -> Option<CliArg
         options,
         jobs,
         explicit_threads,
+        pages,
+        explicit_scale,
+        scale_max,
     })
 }
 
@@ -1420,15 +1452,220 @@ pub fn run() {
         let file_size = metadata.len() as usize;
 
         // Parse dimensions from small header buffer (first 64 KiB) to reserve working set upfront
-        let header_estimate = {
-            let mut header_buf = [0u8; 64 * 1024];
-            if let Ok(mut f) = fs::File::open(&input.path) {
-                use std::io::Read;
-                let n = f.read(&mut header_buf).unwrap_or(0);
-                estimate_memory_from_header(&header_buf[..n], file_size)
+        let mut header_buf = [0u8; 64 * 1024];
+        let header_len = if let Ok(mut f) = fs::File::open(&input.path) {
+            use std::io::Read;
+            f.read(&mut header_buf).unwrap_or(0)
+        } else {
+            0
+        };
+
+        if pdf::is_pdf_extension(&input.path) || pdf::is_pdf_magic(&header_buf[..header_len]) {
+            let total_pages = match pdf::page_count(&input.path) {
+                Ok(n) => n,
+                Err(error) => {
+                    let mut guard = state.lock().unwrap();
+                    guard.3 += 1;
+                    eprintln!(
+                        "  [{}/{}] {}: {}",
+                        guard.3,
+                        files.len(),
+                        input.path.display(),
+                        styler.red(&error)
+                    );
+                    guard.2 += 1;
+                    return;
+                }
+            };
+
+            let spec = cli.pages.as_deref().unwrap_or("all");
+            let selected_pages = match pdf::parse_page_selection(spec, total_pages) {
+                Ok(p) => p,
+                Err(error) => {
+                    let mut guard = state.lock().unwrap();
+                    guard.3 += 1;
+                    eprintln!(
+                        "  [{}/{}] {}: {}",
+                        guard.3,
+                        files.len(),
+                        input.path.display(),
+                        styler.red(&error)
+                    );
+                    guard.2 += 1;
+                    return;
+                }
+            };
+
+            let scale = if cli.explicit_scale {
+                cli.options.svg.scale
             } else {
-                None
+                pdf::DEFAULT_PDF_SCALE
+            };
+            let (resize_w, resize_h) = conversion_options
+                .resize
+                .as_ref()
+                .map(|r| (r.width, r.height))
+                .unwrap_or((None, None));
+            let mut page_opts = conversion_options.clone();
+            // Dimensions are rendered natively at target resolution; skip redundant raster resize.
+            page_opts.resize = None;
+            let stem = input
+                .path
+                .file_stem()
+                .unwrap_or_default()
+                .to_string_lossy()
+                .into_owned();
+            let target_fmt = page_opts.format.unwrap_or(ImageFormat::Png);
+
+            for page_num in &selected_pages {
+                let page_start = Instant::now();
+                let rendered = match pdf::render_page(
+                    &input.path,
+                    *page_num,
+                    scale,
+                    cli.scale_max,
+                    resize_w,
+                    resize_h,
+                ) {
+                    Ok(r) => r,
+                    Err(error) => {
+                        let mut guard = state.lock().unwrap();
+                        guard.3 += 1;
+                        eprintln!(
+                            "  [{}] {} (page {}): {}",
+                            guard.3,
+                            input.path.display(),
+                            page_num,
+                            styler.red(&error)
+                        );
+                        guard.2 += 1;
+                        continue;
+                    }
+                };
+
+                let (output, mut result) = match convert_rgba8(
+                    rendered.width,
+                    rendered.height,
+                    rendered.rgba,
+                    file_size,
+                    &page_opts,
+                ) {
+                    Ok(res) => res,
+                    Err(error) => {
+                        let mut guard = state.lock().unwrap();
+                        guard.3 += 1;
+                        eprintln!(
+                            "  [{}] {} (page {}): {}",
+                            guard.3,
+                            input.path.display(),
+                            page_num,
+                            styler.red(&error)
+                        );
+                        guard.2 += 1;
+                        continue;
+                    }
+                };
+                result.duration_ms = page_start.elapsed().as_millis().max(1) as u32;
+
+                let page_file_name = pdf::format_page_output_name(
+                    &stem,
+                    *page_num,
+                    total_pages,
+                    target_fmt.extension(),
+                );
+                let out_path = if !batch && selected_pages.len() == 1 {
+                    match cli.output.as_deref() {
+                        Some(path) if is_directory_target(path) => path.join(&page_file_name),
+                        Some(path) => path.to_path_buf(),
+                        None => input.path.with_file_name(&page_file_name),
+                    }
+                } else {
+                    match cli.output.as_deref() {
+                        Some(output_dir) => {
+                            let rel_parent = input
+                                .base
+                                .as_ref()
+                                .and_then(|base| input.path.strip_prefix(base).ok())
+                                .and_then(Path::parent)
+                                .unwrap_or_else(|| Path::new(""));
+                            output_dir.join(rel_parent).join(&page_file_name)
+                        }
+                        None => input.path.with_file_name(&page_file_name),
+                    }
+                };
+
+                let out_path = {
+                    let mut guard = state.lock().unwrap();
+                    if same_path(&input.path, &out_path) {
+                        guard.3 += 1;
+                        eprintln!(
+                            "{} Refusing to overwrite input file '{}'",
+                            styler.red("Error:"),
+                            input.path.display()
+                        );
+                        guard.2 += 1;
+                        continue;
+                    }
+                    unique_output_path(out_path, &mut guard.0)
+                };
+
+                if let Err(error) = safe_write_output(&out_path, &output) {
+                    let mut guard = state.lock().unwrap();
+                    guard.3 += 1;
+                    match error {
+                        WriteOutputError::SymlinkDestination => {
+                            eprintln!(
+                                "{} Refusing to write to symlink destination '{}'",
+                                styler.red("Error:"),
+                                out_path.display()
+                            );
+                        }
+                        WriteOutputError::CreateDir(dir, err) => {
+                            eprintln!(
+                                "{} Failed to create directory '{}': {}",
+                                styler.red("Error:"),
+                                dir.display(),
+                                err
+                            );
+                        }
+                        WriteOutputError::WriteFile(err) => {
+                            eprintln!(
+                                "{} Failed to write '{}': {}",
+                                styler.red("Error:"),
+                                out_path.display(),
+                                err
+                            );
+                        }
+                    }
+                    guard.2 += 1;
+                    continue;
+                }
+
+                let mut guard = state.lock().unwrap();
+                guard.3 += 1;
+                println!(
+                    "  [page {}/{}] {} -> {} ({} x {} px, {}, {} ms)",
+                    page_num,
+                    total_pages,
+                    input.path.display(),
+                    out_path.display(),
+                    result.width,
+                    result.height,
+                    format_bytes(result.output_size_bytes),
+                    result.duration_ms
+                );
+                guard.1.push(BatchItemResult {
+                    input_size: result.input_size_bytes,
+                    output_size: result.output_size_bytes,
+                });
             }
+            return;
+        }
+
+        let header_estimate = if header_len > 0 {
+            estimate_memory_from_header(&header_buf[..header_len], file_size)
+        } else {
+            None
         };
 
         let initial_estimate = header_estimate.unwrap_or(file_size);
@@ -1514,8 +1751,28 @@ pub fn run() {
             data = reread_data;
         }
 
+        let mut file_options = conversion_options.clone();
+        if cli.scale_max
+            && file_options.resize.is_none()
+            && detect_format(&data) == ImageFormat::Svg
+        {
+            if let Some((orig_w, orig_h)) = read_image_dimensions(&data) {
+                if let Ok((max_w, max_h)) = calculate_max_scale_dimensions(
+                    orig_w as f64,
+                    orig_h as f64,
+                    MAX_SVG_SCALE as f64,
+                ) {
+                    file_options.resize = Some(ResizeOptions {
+                        width: Some(max_w),
+                        height: Some(max_h),
+                        filter: ResizeFilter::Lanczos3,
+                    });
+                }
+            }
+        }
+
         let (output, result) =
-            match convert_with_base_dir(&data, &conversion_options, input.path.parent()) {
+            match convert_with_base_dir(&data, &file_options, input.path.parent()) {
                 Ok(output) => output,
                 Err(error) => {
                     let mut guard = state.lock().unwrap();

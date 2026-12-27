@@ -2,9 +2,9 @@ mod decode;
 mod detect;
 
 pub use decode::{
-    decode_image, decode_image_with_format, validate_dimensions, MAX_IMAGE_ALLOC, MAX_IMAGE_HEIGHT,
-    MAX_IMAGE_PIXELS, MAX_IMAGE_WIDTH, MAX_INPUT_FILE_SIZE, MAX_REASONABLE_MEMORY_ESTIMATE,
-    MAX_SVG_DECOMPRESSED_SIZE, MAX_SVG_SCALE,
+    calculate_max_scale_dimensions, decode_image, decode_image_with_format, validate_dimensions,
+    MAX_IMAGE_ALLOC, MAX_IMAGE_HEIGHT, MAX_IMAGE_PIXELS, MAX_IMAGE_WIDTH, MAX_INPUT_FILE_SIZE,
+    MAX_REASONABLE_MEMORY_ESTIMATE, MAX_SVG_DECOMPRESSED_SIZE, MAX_SVG_SCALE,
 };
 pub use detect::detect_format;
 
@@ -299,6 +299,79 @@ pub fn estimate_memory_from_header(header: &[u8], file_size: usize) -> Option<us
         let pixels = (w as usize).saturating_mul(h as usize);
         file_size.saturating_add(pixels.saturating_mul(16))
     })
+}
+
+pub fn convert_rgba8(
+    width: u32,
+    height: u32,
+    rgba: Vec<u8>,
+    input_size_bytes: usize,
+    options: &ConversionOptions,
+) -> Result<(Vec<u8>, ConversionResult), String> {
+    let start = std::time::Instant::now();
+    validate_dimensions(width, height)?;
+
+    let mut img = image::DynamicImage::ImageRgba8(
+        image::RgbaImage::from_raw(width, height, rgba)
+            .ok_or_else(|| "RGBA buffer length does not match dimensions".to_string())?,
+    );
+
+    if let Some(ref resize_opts) = options.resize {
+        let (orig_w, orig_h) = img.dimensions();
+        let (target_w, target_h) =
+            calculate_resize_dimensions(orig_w, orig_h, resize_opts.width, resize_opts.height)?;
+
+        if target_w != orig_w || target_h != orig_h {
+            img = img.resize_exact(target_w, target_h, resize_opts.filter.to_filter_type());
+        }
+    }
+
+    let (out_width, out_height) = img.dimensions();
+    let output_format = options.format.unwrap_or(ImageFormat::Png);
+    if !output_format.can_encode() {
+        return Err(if output_format == ImageFormat::Svg {
+            "SVG output encoding is not supported; SVG is supported as an input format only"
+                .to_string()
+        } else {
+            "Unsupported output format".to_string()
+        });
+    }
+
+    let output = encode_image_with_options(
+        &img,
+        output_format,
+        options.quality,
+        &options.jpeg,
+        &options.avif,
+        &options.png,
+        &options.webp,
+        &options.jxl,
+        &options.gif,
+        &options.bmp,
+    )?;
+
+    let output_size = output.len();
+    let saved_bytes = input_size_bytes as i64 - output_size as i64;
+    let saved_percent = if input_size_bytes > 0 {
+        (saved_bytes as f32 / input_size_bytes as f32) * 100.0
+    } else {
+        0.0
+    };
+
+    Ok((
+        output,
+        ConversionResult {
+            input_format: ImageFormat::Unknown,
+            output_format,
+            width: out_width,
+            height: out_height,
+            input_size_bytes,
+            output_size_bytes: output_size,
+            saved_bytes,
+            saved_percent,
+            duration_ms: start.elapsed().as_millis().max(1) as u32,
+        },
+    ))
 }
 
 pub fn convert(

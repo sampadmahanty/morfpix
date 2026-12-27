@@ -41,7 +41,7 @@ fn test_cli_short_cmd_mpix() {
 
     assert!(output.status.success());
     let stdout = String::from_utf8_lossy(&output.stdout);
-    assert!(stdout.contains("morfpix 1.2.0"));
+    assert!(stdout.contains("morfpix 1.3.0"));
 
     let help_output = Command::new(get_short_bin_path())
         .arg("--help")
@@ -102,7 +102,7 @@ fn test_cli_version() {
 
     assert!(output.status.success());
     let stdout = String::from_utf8_lossy(&output.stdout);
-    assert!(stdout.contains("morfpix 1.2.0"));
+    assert!(stdout.contains("morfpix 1.3.0"));
 }
 
 #[test]
@@ -2056,6 +2056,175 @@ fn test_cli_svg_external_image_reference() {
         .to_rgba8();
     let center = decoded.get_pixel(8, 8);
     assert!(center[0] > 240 && center[1] < 10 && center[2] < 10 && center[3] == 255);
+
+    let _ = std::fs::remove_dir_all(&test_dir);
+}
+
+#[test]
+fn test_cli_rejects_pdf_as_output_format() {
+    let fixture = get_fixture_path("sample-photo.png");
+    let output = Command::new(get_bin_path())
+        .arg(&fixture)
+        .arg("-f")
+        .arg("pdf")
+        .output()
+        .expect("Failed to execute morfpix");
+    assert!(!output.status.success());
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert!(
+        stderr.contains("PDF output encoding is not supported"),
+        "Unexpected stderr: {}",
+        stderr
+    );
+}
+
+#[cfg(target_os = "macos")]
+fn build_cli_test_two_page_pdf() -> Vec<u8> {
+    let mut pdf = Vec::new();
+    let mut offsets = vec![0usize];
+    pdf.extend_from_slice(b"%PDF-1.4\n");
+
+    let objects: Vec<Vec<u8>> = vec![
+        b"1 0 obj\n<< /Type /Catalog /Pages 2 0 R >>\nendobj\n".to_vec(),
+        b"2 0 obj\n<< /Type /Pages /Kids [3 0 R 5 0 R] /Count 2 >>\nendobj\n".to_vec(),
+        b"3 0 obj\n<< /Type /Page /Parent 2 0 R /MediaBox [0 0 100 50] /Contents 4 0 R >>\nendobj\n".to_vec(),
+        {
+            let stream = b"1 0 0 rg 10 10 80 30 re f\n";
+            let mut o = format!("4 0 obj\n<< /Length {} >>\nstream\n", stream.len()).into_bytes();
+            o.extend_from_slice(stream);
+            o.extend_from_slice(b"endstream\nendobj\n");
+            o
+        },
+        b"5 0 obj\n<< /Type /Page /Parent 2 0 R /MediaBox [0 0 60 80] /Contents 6 0 R >>\nendobj\n".to_vec(),
+        {
+            let stream = b"0 0 1 rg 5 5 50 70 re f\n";
+            let mut o = format!("6 0 obj\n<< /Length {} >>\nstream\n", stream.len()).into_bytes();
+            o.extend_from_slice(stream);
+            o.extend_from_slice(b"endstream\nendobj\n");
+            o
+        },
+    ];
+
+    for obj in objects {
+        offsets.push(pdf.len());
+        pdf.extend_from_slice(&obj);
+    }
+
+    let xref_offset = pdf.len();
+    pdf.extend_from_slice(format!("xref\n0 {}\n", offsets.len()).as_bytes());
+    pdf.extend_from_slice(b"0000000000 65535 f \n");
+    for off in offsets.iter().skip(1) {
+        pdf.extend_from_slice(format!("{:010} 00000 n \n", off).as_bytes());
+    }
+    pdf.extend_from_slice(
+        format!(
+            "trailer\n<< /Size {} /Root 1 0 R >>\nstartxref\n{}\n%%EOF\n",
+            offsets.len(),
+            xref_offset
+        )
+        .as_bytes(),
+    );
+    pdf
+}
+
+#[cfg(target_os = "macos")]
+#[test]
+fn test_cli_pdf_to_images_and_options() {
+    let test_dir = std::env::temp_dir().join("morfpix_test_pdf_cli");
+    let _ = std::fs::remove_dir_all(&test_dir);
+    std::fs::create_dir_all(&test_dir).unwrap();
+
+    let pdf_path = test_dir.join("doc.pdf");
+    std::fs::write(&pdf_path, build_cli_test_two_page_pdf()).unwrap();
+
+    // Default conversion: all pages -> PNG at 2x scale
+    let output = Command::new(get_bin_path())
+        .arg(&pdf_path)
+        .output()
+        .expect("Failed to execute morfpix");
+    assert!(
+        output.status.success(),
+        "PDF default conversion failed: {}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    let p1 = test_dir.join("doc-page-1.png");
+    let p2 = test_dir.join("doc-page-2.png");
+    assert!(p1.exists() && p2.exists());
+    assert_eq!(
+        morfpix_engine::read_image_dimensions(&std::fs::read(&p1).unwrap()),
+        Some((200, 100))
+    );
+    assert_eq!(
+        morfpix_engine::read_image_dimensions(&std::fs::read(&p2).unwrap()),
+        Some((120, 160))
+    );
+
+    // Single page with explicit output file, WebP, and 3x scale
+    let single_webp = test_dir.join("page2.webp");
+    let output = Command::new(get_bin_path())
+        .arg(&pdf_path)
+        .arg("--pages")
+        .arg("2")
+        .arg("--scale")
+        .arg("3")
+        .arg("-f")
+        .arg("webp")
+        .arg("-o")
+        .arg(&single_webp)
+        .output()
+        .expect("Failed to execute morfpix");
+    assert!(
+        output.status.success(),
+        "PDF single page WebP failed: {}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    let webp_bytes = std::fs::read(&single_webp).unwrap();
+    assert_eq!(
+        morfpix_engine::detect_format(&webp_bytes),
+        morfpix_engine::ImageFormat::WebP
+    );
+    assert_eq!(
+        morfpix_engine::read_image_dimensions(&webp_bytes),
+        Some((180, 240))
+    );
+
+    // Single page resized to width 300 -> JPEG
+    let resized_jpg = test_dir.join("page1.jpg");
+    let output = Command::new(get_bin_path())
+        .arg(&pdf_path)
+        .arg("--pages")
+        .arg("1")
+        .arg("--width")
+        .arg("300")
+        .arg("-f")
+        .arg("jpeg")
+        .arg("-o")
+        .arg(&resized_jpg)
+        .output()
+        .expect("Failed to execute morfpix");
+    assert!(
+        output.status.success(),
+        "PDF resize JPEG failed: {}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    let jpg_bytes = std::fs::read(&resized_jpg).unwrap();
+    assert_eq!(
+        morfpix_engine::detect_format(&jpg_bytes),
+        morfpix_engine::ImageFormat::Jpeg
+    );
+    assert_eq!(
+        morfpix_engine::read_image_dimensions(&jpg_bytes),
+        Some((300, 150))
+    );
+
+    // Invalid page range should fail cleanly
+    let bad = Command::new(get_bin_path())
+        .arg(&pdf_path)
+        .arg("--pages")
+        .arg("5")
+        .output()
+        .expect("Failed to execute morfpix");
+    assert!(!bad.status.success());
 
     let _ = std::fs::remove_dir_all(&test_dir);
 }

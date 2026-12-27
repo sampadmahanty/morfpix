@@ -40,6 +40,52 @@ pub fn validate_dimensions(width: u32, height: u32) -> Result<(), String> {
     Ok(())
 }
 
+/// Computes the largest integer `(width, height)` achievable from `(orig_w, orig_h)`
+/// without exceeding `max_scale`, `MAX_IMAGE_WIDTH`, `MAX_IMAGE_HEIGHT`, `MAX_IMAGE_PIXELS`,
+/// or `MAX_IMAGE_ALLOC` (assuming 4 bytes per RGBA8 pixel).
+pub fn calculate_max_scale_dimensions(
+    orig_w: f64,
+    orig_h: f64,
+    max_scale: f64,
+) -> Result<(u32, u32), String> {
+    if !orig_w.is_finite() || !orig_h.is_finite() || orig_w <= 0.0 || orig_h <= 0.0 {
+        return Err("Input dimensions must be finite positive numbers".to_string());
+    }
+    if !max_scale.is_finite() || max_scale <= 0.0 {
+        return Err("Maximum scale factor must be a finite positive number".to_string());
+    }
+
+    let max_alloc_pixels = MAX_IMAGE_ALLOC / 4;
+    let effective_max_pixels = MAX_IMAGE_PIXELS.min(max_alloc_pixels);
+
+    let scale_w = MAX_IMAGE_WIDTH as f64 / orig_w;
+    let scale_h = MAX_IMAGE_HEIGHT as f64 / orig_h;
+    let scale_p = (effective_max_pixels as f64 / (orig_w * orig_h)).sqrt();
+    let scale = max_scale.min(scale_w).min(scale_h).min(scale_p);
+
+    let mut w = (orig_w * scale).floor().max(1.0) as u32;
+    let mut h = (orig_h * scale).floor().max(1.0) as u32;
+
+    if w > MAX_IMAGE_WIDTH {
+        w = MAX_IMAGE_WIDTH;
+    }
+    if h > MAX_IMAGE_HEIGHT {
+        h = MAX_IMAGE_HEIGHT;
+    }
+    while (w as u64).saturating_mul(h as u64) > effective_max_pixels {
+        if w >= h && w > 1 {
+            w -= 1;
+        } else if h > 1 {
+            h -= 1;
+        } else {
+            break;
+        }
+    }
+
+    validate_dimensions(w, h)?;
+    Ok((w, h))
+}
+
 pub fn decode_image(data: &[u8]) -> Result<DynamicImage, String> {
     let format = super::detect::detect_format(data);
     decode_image_with_format(data, format)

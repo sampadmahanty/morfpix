@@ -4,11 +4,12 @@ pub mod types;
 
 pub use codec::{encode_image, encode_image_with_options};
 pub use pipeline::{
-    calculate_resize_dimensions, convert, convert_with_base_dir, decode_image,
-    decode_image_with_format, detect_format, estimate_memory_from_header, estimate_memory_usage,
-    estimate_memory_usage_with_options, is_animated, read_image_dimensions, validate_dimensions,
-    MAX_IMAGE_ALLOC, MAX_IMAGE_HEIGHT, MAX_IMAGE_PIXELS, MAX_IMAGE_WIDTH, MAX_INPUT_FILE_SIZE,
-    MAX_REASONABLE_MEMORY_ESTIMATE, MAX_SVG_DECOMPRESSED_SIZE, MAX_SVG_SCALE,
+    calculate_max_scale_dimensions, calculate_resize_dimensions, convert, convert_rgba8,
+    convert_with_base_dir, decode_image, decode_image_with_format, detect_format,
+    estimate_memory_from_header, estimate_memory_usage, estimate_memory_usage_with_options,
+    is_animated, read_image_dimensions, validate_dimensions, MAX_IMAGE_ALLOC, MAX_IMAGE_HEIGHT,
+    MAX_IMAGE_PIXELS, MAX_IMAGE_WIDTH, MAX_INPUT_FILE_SIZE, MAX_REASONABLE_MEMORY_ESTIMATE,
+    MAX_SVG_DECOMPRESSED_SIZE, MAX_SVG_SCALE,
 };
 pub use types::*;
 
@@ -1591,5 +1592,25 @@ mod tests {
         assert!(center[0] > 240 && center[1] < 10 && center[2] < 10 && center[3] == 255);
 
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn calculates_max_safe_scale_within_all_limits() {
+        // Small PDF page: capped by max_scale = 20.0
+        assert_eq!(
+            calculate_max_scale_dimensions(100.0, 50.0, 20.0).unwrap(),
+            (2000, 1000)
+        );
+
+        // US Letter PDF page (612x792): capped by 256 MiB RGBA8 alloc (~67.1M pixels)
+        let (lw, lh) = calculate_max_scale_dimensions(612.0, 792.0, 20.0).unwrap();
+        assert!(lw <= MAX_IMAGE_WIDTH && lh <= MAX_IMAGE_HEIGHT);
+        assert!((lw as u64) * (lh as u64) * 4 <= MAX_IMAGE_ALLOC);
+        assert!(lw > 7000 && lh > 9000);
+
+        // Wide banner SVG: capped by MAX_IMAGE_WIDTH (16,384)
+        let (bw, bh) = calculate_max_scale_dimensions(1000.0, 100.0, 100.0).unwrap();
+        assert_eq!(bw, MAX_IMAGE_WIDTH);
+        assert!(bh <= 1639);
     }
 }

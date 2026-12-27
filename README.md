@@ -11,7 +11,7 @@ A small command-line image compression and format conversion tool written in Rus
 ## Scope
 
 - Compress and convert images between JPEG, PNG, WebP, GIF, BMP, AVIF, and JPEG XL (JXL).
-- Rasterize SVG and SVGZ inputs to any supported raster format (defaults to PNG when `--format` is omitted).
+- Rasterize SVG, SVGZ, and PDF inputs to any supported raster format (defaults to PNG when `--format` is omitted).
 - Process a single file or a directory of images (batch mode).
 - Modular design with core image processing logic isolated in `crates/engine`.
 
@@ -86,7 +86,8 @@ mpix [OPTIONS] <DIRECTORY>
 | `--width <PX>`            | Target width in pixels (preserves aspect ratio)                                           |
 | `--height <PX>`           | Target height in pixels (preserves aspect ratio)                                          |
 | `--filter <FILTER>`       | Resize filter: `lanczos3`, `catmullrom`, `triangle`, `nearest`, `gaussian` (default: `lanczos3`) |
-| `--scale <FACTOR>`        | SVG rasterization scale factor, e.g. `2` or `4` (default: `1`, max: `100`)                |
+| `--scale <FACTOR\|max>`   | SVG/PDF scale factor, or `max` for highest safe resolution (default: `1` SVG, `2` PDF)   |
+| `--pages <SPEC>`          | PDF pages to convert: `all`, `1`, `1-3,5`, `2-`, or `-3` (default: `all`)                 |
 | `-j, --jobs <N>`          | Concurrent jobs for batch mode, `0` = all cores (default: auto up to 4)                    |
 | `-h, --help`              | Print help                                                                                |
 | `-V, --version`           | Print version                                                                             |
@@ -110,7 +111,10 @@ When `--format` is omitted, raster inputs keep their original format while SVG/S
 - When only width or height is provided, input aspect ratio is preserved. When both are supplied, the image is fitted within the requested bounding box while preserving aspect ratio; it is never stretched.
 - Default resize filter is Lanczos3 (`lanczos3`), providing high-quality sharp resampling; `catmullrom` (bicubic), `triangle` (bilinear), `nearest` (nearest neighbor), and `gaussian` are also supported via `--filter`.
 - Resizing is applied after EXIF orientation is normalized (so rotated photos resize upright) and ICC profiles are color-managed to sRGB, and before encoding. Output metadata is omitted consistent with general conversions.
-- SVG and SVGZ are supported as input formats only; specifying `-f svg` as an output format is rejected.
+- SVG, SVGZ, and PDF are supported as input formats only; specifying `-f svg` or `-f pdf` as an output format is rejected.
+- PDF rendering uses the OS-native renderer on macOS (`CoreGraphics.framework`, zero extra binary bloat) and falls back to `pdftoppm`/`pdfinfo` (Poppler) if installed on Linux or Windows.
+- PDF inputs default to `2×` scale (144 DPI) over an opaque white page background, respect page rotation (`/Rotate`) and CropBox/MediaBox bounds, and reject encrypted/password-protected PDFs.
+- Multi-page PDFs write zero-padded files named `<stem>-page-<N>.<ext>` (for example, `doc-page-01.png`). Selecting a single page with an explicit output file path writes directly to that file.
 - SVG inputs are rasterized at their intrinsic size (`scale = 1`) by default. Use `--scale <FACTOR>` (alias: `--svg-scale`, range `(0, 100]`) to render at a higher resolution, or pass `--width`/`--height` to rasterize directly at the target vector dimensions (explicit dimensions take precedence over `--scale`).
 - Relative external `<image href="...">` assets located alongside an input SVG are resolved automatically by the CLI (and via `convert_with_base_dir` in `morfpix-engine`).
 - System fonts are loaded lazily only when an SVG contains `<text>` elements.
@@ -169,6 +173,15 @@ morfpix logo.svg -f webp --width 800 -q 85
 
 # Rasterize a compressed SVGZ to AVIF
 morfpix illustration.svgz -f avif -q 70 -o illustration.avif
+
+# Render all pages of a PDF to PNG at default 2x scale (144 DPI)
+morfpix report.pdf
+
+# Render selected PDF pages to WebP at 3x scale
+morfpix report.pdf --pages 1-3,5 --scale 3 -f webp -q 85 -o ./slides
+
+# Render page 1 of a PDF directly to a single optimized PNG
+morfpix report.pdf --pages 1 --optimize -o cover.png
 
 # Resize an image to 800px width (preserving aspect ratio)
 morfpix photo.png --width 800
