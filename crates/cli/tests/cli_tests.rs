@@ -1840,3 +1840,222 @@ fn test_cli_resize_batch_directory() {
     let _ = std::fs::remove_dir_all(&test_dir);
     let _ = std::fs::remove_dir_all(&out_dir);
 }
+
+#[test]
+fn test_cli_converts_svg_to_png_by_default_and_supports_resize() {
+    let test_dir = std::env::temp_dir().join("morfpix_test_svg");
+    let _ = std::fs::remove_dir_all(&test_dir);
+    std::fs::create_dir_all(&test_dir).unwrap();
+
+    let svg_path = test_dir.join("icon.svg");
+    let svg = br##"<svg xmlns="http://www.w3.org/2000/svg" width="64" height="32">
+        <rect width="64" height="32" fill="#3366ff"/>
+    </svg>"##;
+    std::fs::write(&svg_path, svg).unwrap();
+
+    // Default output format for SVG input should be PNG
+    let output = Command::new(get_bin_path())
+        .arg(&svg_path)
+        .output()
+        .expect("Failed to execute morfpix");
+    assert!(
+        output.status.success(),
+        "SVG default conversion failed: {}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    let default_out = test_dir.join("icon.png");
+    assert!(default_out.exists());
+    let bytes = std::fs::read(&default_out).unwrap();
+    assert_eq!(
+        morfpix_engine::detect_format(&bytes),
+        morfpix_engine::ImageFormat::Png
+    );
+    assert_eq!(
+        morfpix_engine::read_image_dimensions(&bytes),
+        Some((64, 32))
+    );
+
+    // Explicit WebP output with resize
+    let resized_out = test_dir.join("icon-resized.webp");
+    let output = Command::new(get_bin_path())
+        .arg(&svg_path)
+        .arg("-f")
+        .arg("webp")
+        .arg("--width")
+        .arg("128")
+        .arg("-o")
+        .arg(&resized_out)
+        .output()
+        .expect("Failed to execute morfpix");
+    assert!(
+        output.status.success(),
+        "SVG resize conversion failed: {}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    let webp_bytes = std::fs::read(&resized_out).unwrap();
+    assert_eq!(
+        morfpix_engine::detect_format(&webp_bytes),
+        morfpix_engine::ImageFormat::WebP
+    );
+    assert_eq!(
+        morfpix_engine::read_image_dimensions(&webp_bytes),
+        Some((128, 64))
+    );
+
+    let _ = std::fs::remove_dir_all(&test_dir);
+}
+
+#[test]
+fn test_cli_rejects_svg_as_output_format() {
+    let fixture = get_fixture_path("sample-photo.png");
+    let output = Command::new(get_bin_path())
+        .arg(&fixture)
+        .arg("-f")
+        .arg("svg")
+        .output()
+        .expect("Failed to execute morfpix");
+    assert!(!output.status.success());
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert!(
+        stderr.contains("SVG output encoding is not supported"),
+        "Unexpected stderr: {}",
+        stderr
+    );
+}
+
+#[test]
+fn test_cli_svg_scale_flag_and_validation() {
+    let test_dir = std::env::temp_dir().join("morfpix_test_svg_scale");
+    let _ = std::fs::remove_dir_all(&test_dir);
+    std::fs::create_dir_all(&test_dir).unwrap();
+
+    let svg_path = test_dir.join("badge.svg");
+    let svg = br##"<svg xmlns="http://www.w3.org/2000/svg" width="40" height="20">
+        <rect width="40" height="20" fill="#0ea5e9"/>
+    </svg>"##;
+    std::fs::write(&svg_path, svg).unwrap();
+
+    let out_path = test_dir.join("badge-3x.png");
+    let output = Command::new(get_bin_path())
+        .arg(&svg_path)
+        .arg("--scale")
+        .arg("3")
+        .arg("-o")
+        .arg(&out_path)
+        .output()
+        .expect("Failed to execute morfpix");
+    assert!(
+        output.status.success(),
+        "SVG --scale failed: {}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    let bytes = std::fs::read(&out_path).unwrap();
+    assert_eq!(
+        morfpix_engine::read_image_dimensions(&bytes),
+        Some((120, 60))
+    );
+
+    for bad in ["0", "-2", "200", "abc"] {
+        let output = Command::new(get_bin_path())
+            .arg(&svg_path)
+            .arg("--scale")
+            .arg(bad)
+            .output()
+            .expect("Failed to execute morfpix");
+        assert!(!output.status.success(), "Expected --scale {} to fail", bad);
+    }
+
+    let _ = std::fs::remove_dir_all(&test_dir);
+}
+
+#[test]
+fn test_cli_svg_to_all_supported_formats() {
+    let test_dir = std::env::temp_dir().join("morfpix_test_svg_all_formats");
+    let _ = std::fs::remove_dir_all(&test_dir);
+    std::fs::create_dir_all(&test_dir).unwrap();
+
+    let svg_path = test_dir.join("shape.svg");
+    let svg = br##"<svg xmlns="http://www.w3.org/2000/svg" width="48" height="32">
+        <rect width="48" height="32" fill="#8b5cf6"/>
+    </svg>"##;
+    std::fs::write(&svg_path, svg).unwrap();
+
+    let cases = [
+        ("jpeg", morfpix_engine::ImageFormat::Jpeg),
+        ("png", morfpix_engine::ImageFormat::Png),
+        ("webp", morfpix_engine::ImageFormat::WebP),
+        ("gif", morfpix_engine::ImageFormat::Gif),
+        ("bmp", morfpix_engine::ImageFormat::Bmp),
+        ("avif", morfpix_engine::ImageFormat::Avif),
+        ("jxl", morfpix_engine::ImageFormat::Jxl),
+    ];
+
+    for (flag, expected_format) in cases {
+        let out_path = test_dir.join(format!("shape.{}", expected_format.extension()));
+        let output = Command::new(get_bin_path())
+            .arg(&svg_path)
+            .arg("-f")
+            .arg(flag)
+            .arg("-o")
+            .arg(&out_path)
+            .output()
+            .expect("Failed to execute morfpix");
+        assert!(
+            output.status.success(),
+            "SVG -> {} failed: {}",
+            flag,
+            String::from_utf8_lossy(&output.stderr)
+        );
+        let bytes = std::fs::read(&out_path).unwrap();
+        assert_eq!(morfpix_engine::detect_format(&bytes), expected_format);
+        assert_eq!(
+            morfpix_engine::read_image_dimensions(&bytes),
+            Some((48, 32))
+        );
+    }
+
+    let _ = std::fs::remove_dir_all(&test_dir);
+}
+
+#[test]
+fn test_cli_svg_external_image_reference() {
+    let test_dir = std::env::temp_dir().join("morfpix_test_svg_external_img");
+    let _ = std::fs::remove_dir_all(&test_dir);
+    std::fs::create_dir_all(&test_dir).unwrap();
+
+    let red = image::DynamicImage::ImageRgba8(image::RgbaImage::from_pixel(
+        8,
+        8,
+        image::Rgba([255, 0, 0, 255]),
+    ));
+    let png_bytes = morfpix_engine::encode_image(&red, morfpix_engine::ImageFormat::Png, 80)
+        .expect("Failed to encode dot.png");
+    std::fs::write(test_dir.join("dot.png"), png_bytes).unwrap();
+
+    let svg_path = test_dir.join("linked.svg");
+    let svg = br#"<svg xmlns="http://www.w3.org/2000/svg" width="16" height="16">
+        <image href="dot.png" x="4" y="4" width="8" height="8"/>
+    </svg>"#;
+    std::fs::write(&svg_path, svg).unwrap();
+
+    let out_path = test_dir.join("linked.png");
+    let output = Command::new(get_bin_path())
+        .arg(&svg_path)
+        .arg("-o")
+        .arg(&out_path)
+        .output()
+        .expect("Failed to execute morfpix");
+    assert!(
+        output.status.success(),
+        "SVG external image failed: {}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    let bytes = std::fs::read(&out_path).unwrap();
+    let decoded = morfpix_engine::decode_image(&bytes)
+        .expect("Failed to decode linked.png")
+        .to_rgba8();
+    let center = decoded.get_pixel(8, 8);
+    assert!(center[0] > 240 && center[1] < 10 && center[2] < 10 && center[3] == 255);
+
+    let _ = std::fs::remove_dir_all(&test_dir);
+}

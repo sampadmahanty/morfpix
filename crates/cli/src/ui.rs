@@ -87,6 +87,7 @@ pub fn print_help(styler: &Styler, cmd_name: &str) {
     println!("{}", styler.bold("OPTIONS:"));
     println!("    -o, --output <PATH>      Output file (single) or directory (batch)");
     println!("    -f, --format <FORMAT>    Target format: jpeg, png, webp, gif, bmp, avif, jxl");
+    println!("                             (SVG is supported as an input format; defaults to PNG output)");
     println!("    -q, --quality <1-100>    Quality for JPEG, WebP, and AVIF (default: 80)");
     println!(
         "        --baseline           Encode baseline (sequential) JPEG instead of progressive"
@@ -115,6 +116,9 @@ pub fn print_help(styler: &Styler, cmd_name: &str) {
     println!("        --height <PX>        Target height in pixels (preserves aspect ratio)");
     println!(
         "        --filter <FILTER>    Resize filter: lanczos3, catmullrom, triangle, nearest, gaussian (default: lanczos3)"
+    );
+    println!(
+        "        --scale <FACTOR>     SVG rasterization scale factor, e.g. 2 or 4 (default: 1, max: 100)"
     );
     println!("    -j, --jobs <N>           Concurrent jobs for batch mode, 0 = all cores (default: auto up to 4)");
     println!("    -h, --help               Print this help manual");

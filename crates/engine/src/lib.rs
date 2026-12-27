@@ -4,10 +4,11 @@ pub mod types;
 
 pub use codec::{encode_image, encode_image_with_options};
 pub use pipeline::{
-    calculate_resize_dimensions, convert, decode_image, decode_image_with_format, detect_format,
-    estimate_memory_from_header, estimate_memory_usage, estimate_memory_usage_with_options,
-    is_animated, read_image_dimensions, validate_dimensions, MAX_IMAGE_ALLOC, MAX_IMAGE_HEIGHT,
-    MAX_IMAGE_PIXELS, MAX_IMAGE_WIDTH, MAX_INPUT_FILE_SIZE, MAX_REASONABLE_MEMORY_ESTIMATE,
+    calculate_resize_dimensions, convert, convert_with_base_dir, decode_image,
+    decode_image_with_format, detect_format, estimate_memory_from_header, estimate_memory_usage,
+    estimate_memory_usage_with_options, is_animated, read_image_dimensions, validate_dimensions,
+    MAX_IMAGE_ALLOC, MAX_IMAGE_HEIGHT, MAX_IMAGE_PIXELS, MAX_IMAGE_WIDTH, MAX_INPUT_FILE_SIZE,
+    MAX_REASONABLE_MEMORY_ESTIMATE, MAX_SVG_DECOMPRESSED_SIZE, MAX_SVG_SCALE,
 };
 pub use types::*;
 
@@ -1371,5 +1372,224 @@ mod tests {
             "Actual error was: {}",
             err
         );
+    }
+
+    #[test]
+    fn detects_svg_format_variants() {
+        let plain = br#"<svg xmlns="http://www.w3.org/2000/svg" width="10" height="10"></svg>"#;
+        let with_xml = br#"<?xml version="1.0" encoding="UTF-8"?>
+<svg xmlns="http://www.w3.org/2000/svg" width="10" height="10"></svg>"#;
+        let mut with_bom = vec![0xEF, 0xBB, 0xBF];
+        with_bom.extend_from_slice(plain);
+
+        assert_eq!(detect_format(plain), ImageFormat::Svg);
+        assert_eq!(detect_format(with_xml), ImageFormat::Svg);
+        assert_eq!(detect_format(&with_bom), ImageFormat::Svg);
+        assert_eq!(detect_format(b"not an svg"), ImageFormat::Unknown);
+    }
+
+    #[test]
+    fn converts_svg_to_png_by_default_and_preserves_alpha() {
+        let svg = br##"<svg xmlns="http://www.w3.org/2000/svg" width="40" height="20">
+            <rect x="0" y="0" width="20" height="20" fill="#ff0000" fill-opacity="0.5"/>
+        </svg>"##;
+
+        let (output, result) = convert(svg, &ConversionOptions::default()).unwrap();
+        assert_eq!(result.input_format, ImageFormat::Svg);
+        assert_eq!(result.output_format, ImageFormat::Png);
+        assert_eq!((result.width, result.height), (40, 20));
+        assert_eq!(detect_format(&output), ImageFormat::Png);
+
+        let decoded = image::load_from_memory(&output).unwrap().to_rgba8();
+        let left = decoded.get_pixel(5, 10);
+        let right = decoded.get_pixel(30, 10);
+        assert!(left[0] > 240 && left[1] < 10 && left[2] < 10);
+        assert!((120..=135).contains(&left[3]), "alpha was {}", left[3]);
+        assert_eq!(right[3], 0);
+    }
+
+    #[test]
+    fn converts_svg_with_resize_at_vector_resolution() {
+        let svg = br##"<svg xmlns="http://www.w3.org/2000/svg" width="50" height="25">
+            <circle cx="25" cy="12.5" r="10" fill="#00ff00"/>
+        </svg>"##;
+
+        let options = ConversionOptions {
+            format: Some(ImageFormat::WebP),
+            resize: Some(ResizeOptions {
+                width: Some(200),
+                height: None,
+                filter: ResizeFilter::Lanczos3,
+            }),
+            ..Default::default()
+        };
+
+        let (output, result) = convert(svg, &options).unwrap();
+        assert_eq!(result.input_format, ImageFormat::Svg);
+        assert_eq!(result.output_format, ImageFormat::WebP);
+        assert_eq!((result.width, result.height), (200, 100));
+        assert_eq!(detect_format(&output), ImageFormat::WebP);
+    }
+
+    #[test]
+    fn rejects_svg_output_encoding() {
+        let svg = br#"<svg xmlns="http://www.w3.org/2000/svg" width="10" height="10"></svg>"#;
+        let options = ConversionOptions {
+            format: Some(ImageFormat::Svg),
+            ..Default::default()
+        };
+        let err = convert(svg, &options).unwrap_err();
+        assert!(err.contains("not supported"), "Actual error was: {}", err);
+    }
+
+    #[test]
+    fn rejects_svg_exceeding_max_dimensions() {
+        let svg = br#"<svg xmlns="http://www.w3.org/2000/svg" width="20000" height="100"></svg>"#;
+        let err = convert(svg, &ConversionOptions::default()).unwrap_err();
+        assert!(
+            err.contains("exceed") || err.contains("limit"),
+            "Actual error was: {}",
+            err
+        );
+    }
+
+    #[test]
+    fn detects_svg_with_large_header_comment() {
+        let mut data = String::from("<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<!-- ");
+        data.push_str(&"x".repeat(8_192));
+        data.push_str(
+            " -->\n<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"12\" height=\"8\"></svg>",
+        );
+
+        assert_eq!(detect_format(data.as_bytes()), ImageFormat::Svg);
+        assert_eq!(read_image_dimensions(data.as_bytes()), Some((12, 8)));
+    }
+
+    #[test]
+    fn detects_and_converts_svgz_to_png() {
+        use flate2::{write::GzEncoder, Compression};
+        use std::io::Write;
+
+        let svg = br##"<svg xmlns="http://www.w3.org/2000/svg" width="32" height="16">
+            <rect width="32" height="16" fill="#2563eb"/>
+        </svg>"##;
+        let mut encoder = GzEncoder::new(Vec::new(), Compression::default());
+        encoder.write_all(svg).unwrap();
+        let svgz = encoder.finish().unwrap();
+
+        assert_eq!(detect_format(&svgz), ImageFormat::Svg);
+        assert_eq!(read_image_dimensions(&svgz), Some((32, 16)));
+
+        let (output, result) = convert(&svgz, &ConversionOptions::default()).unwrap();
+        assert_eq!(result.input_format, ImageFormat::Svg);
+        assert_eq!(result.output_format, ImageFormat::Png);
+        assert_eq!((result.width, result.height), (32, 16));
+        assert_eq!(detect_format(&output), ImageFormat::Png);
+    }
+
+    #[test]
+    fn rejects_non_svg_gzip_as_svg() {
+        use flate2::{write::GzEncoder, Compression};
+        use std::io::Write;
+
+        let mut encoder = GzEncoder::new(Vec::new(), Compression::default());
+        encoder.write_all(b"just some plain gzipped text").unwrap();
+        let gz = encoder.finish().unwrap();
+
+        assert_eq!(detect_format(&gz), ImageFormat::Unknown);
+    }
+
+    #[test]
+    fn converts_svg_to_all_supported_raster_formats() {
+        let svg = br##"<svg xmlns="http://www.w3.org/2000/svg" width="40" height="30">
+            <rect width="40" height="30" fill="#10b981"/>
+        </svg>"##;
+
+        let targets = [
+            ImageFormat::Jpeg,
+            ImageFormat::Png,
+            ImageFormat::WebP,
+            ImageFormat::Gif,
+            ImageFormat::Bmp,
+            ImageFormat::Avif,
+            ImageFormat::Jxl,
+        ];
+
+        for format in targets {
+            let options = ConversionOptions {
+                format: Some(format),
+                ..Default::default()
+            };
+            let (output, result) = convert(svg, &options).unwrap_or_else(|e| {
+                panic!("Failed to convert SVG to {:?}: {}", format, e);
+            });
+            assert_eq!(result.input_format, ImageFormat::Svg);
+            assert_eq!(result.output_format, format);
+            assert_eq!((result.width, result.height), (40, 30));
+            assert_eq!(detect_format(&output), format);
+        }
+    }
+
+    #[test]
+    fn converts_svg_with_scale_factor_and_validates_bounds() {
+        let svg = br##"<svg xmlns="http://www.w3.org/2000/svg" width="40" height="20">
+            <rect width="40" height="20" fill="#f59e0b"/>
+        </svg>"##;
+
+        let scaled = ConversionOptions {
+            svg: SvgOptions { scale: 2.5 },
+            ..Default::default()
+        };
+        let (_, result) = convert(svg, &scaled).unwrap();
+        assert_eq!((result.width, result.height), (100, 50));
+
+        for invalid in [0.0, -2.0, f32::NAN, f32::INFINITY, MAX_SVG_SCALE + 1.0] {
+            let opts = ConversionOptions {
+                svg: SvgOptions { scale: invalid },
+                ..Default::default()
+            };
+            assert!(
+                convert(svg, &opts).is_err(),
+                "Expected scale {} to be rejected",
+                invalid
+            );
+        }
+    }
+
+    #[test]
+    fn estimate_memory_usage_accounts_for_svg_scale() {
+        let svg = br#"<svg xmlns="http://www.w3.org/2000/svg" width="100" height="100"></svg>"#;
+        let base = estimate_memory_usage_with_options(svg, &ConversionOptions::default());
+        let scaled = estimate_memory_usage_with_options(
+            svg,
+            &ConversionOptions {
+                svg: SvgOptions { scale: 4.0 },
+                ..Default::default()
+            },
+        );
+        assert!(scaled > base, "expected scaled ({scaled}) > base ({base})");
+    }
+
+    #[test]
+    fn converts_svg_with_external_image_resource_via_base_dir() {
+        let dir = std::env::temp_dir().join("morfpix_engine_svg_external_ref");
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+
+        let red = RgbaImage::from_pixel(8, 8, Rgba([255, 0, 0, 255]));
+        let png_path = dir.join("dot.png");
+        red.save(&png_path).unwrap();
+
+        let svg = br#"<svg xmlns="http://www.w3.org/2000/svg" width="16" height="16">
+            <image href="dot.png" x="4" y="4" width="8" height="8"/>
+        </svg>"#;
+
+        let (output, _) =
+            convert_with_base_dir(svg, &ConversionOptions::default(), Some(&dir)).unwrap();
+        let decoded = image::load_from_memory(&output).unwrap().to_rgba8();
+        let center = decoded.get_pixel(8, 8);
+        assert!(center[0] > 240 && center[1] < 10 && center[2] < 10 && center[3] == 255);
+
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }

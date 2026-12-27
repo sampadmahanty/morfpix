@@ -11,6 +11,7 @@ A small command-line image compression and format conversion tool written in Rus
 ## Scope
 
 - Compress and convert images between JPEG, PNG, WebP, GIF, BMP, AVIF, and JPEG XL (JXL).
+- Rasterize SVG and SVGZ inputs to any supported raster format (defaults to PNG when `--format` is omitted).
 - Process a single file or a directory of images (batch mode).
 - Modular design with core image processing logic isolated in `crates/engine`.
 
@@ -85,6 +86,7 @@ mpix [OPTIONS] <DIRECTORY>
 | `--width <PX>`            | Target width in pixels (preserves aspect ratio)                                           |
 | `--height <PX>`           | Target height in pixels (preserves aspect ratio)                                          |
 | `--filter <FILTER>`       | Resize filter: `lanczos3`, `catmullrom`, `triangle`, `nearest`, `gaussian` (default: `lanczos3`) |
+| `--scale <FACTOR>`        | SVG rasterization scale factor, e.g. `2` or `4` (default: `1`, max: `100`)                |
 | `-j, --jobs <N>`          | Concurrent jobs for batch mode, `0` = all cores (default: auto up to 4)                    |
 | `-h, --help`              | Print help                                                                                |
 | `-V, --version`           | Print version                                                                             |
@@ -120,7 +122,8 @@ When `--format` is omitted, the input format is kept. When `--output` is omitted
 - JPEG uses MozJPEG, PNG uses `image-rs` (with optional oxiPNG optimization and Adam7 interlacing), and WebP uses libwebp.
 - AVIF encoding uses `ravif` (rav1e-based); AVIF decoding uses `oxideav-avif`.
 - JXL uses `zune-jpegxl` for lossless encoding and `jxl-oxide` for decoding.
-- The AVIF and JXL backends are pure Rust and do not require CMake, NASM, or Meson.
+- SVG input rasterization uses `resvg` (pure Rust, with `tiny-skia` and `usvg`).
+- The AVIF, JXL, and SVG backends are pure Rust and do not require CMake, NASM, or Meson.
 
 ### Examples
 

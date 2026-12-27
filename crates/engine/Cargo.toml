@@ -10,6 +10,7 @@ license = "MIT OR Apache-2.0"
 
 [dependencies]
 bytemuck = "1"
+flate2 = "1"
 image = { version = "0.25", default-features = false, features = ["jpeg", "png", "webp", "bmp", "gif"] }
 jxl-oxide = { version = "0.12", features = ["image"] }
 mozjpeg-rs = { version = "0.9", default-features = false }
@@ -17,6 +18,7 @@ oxideav-avif = "0.0.16"
 oxipng = { version = "10", default-features = false, features = ["parallel"] }
 qcms = "0.3"
 ravif = { version = "0.13", default-features = false, features = ["threading"] }
+resvg = "0.51"
 rgb = { version = "0.8", default-features = false }
 serde = { version = "1.0", features = ["derive"] }
 webp = { version = "0.2", default-features = false }

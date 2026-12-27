@@ -10,6 +10,7 @@ pub enum ImageFormat {
     Gif,
     Avif,
     Jxl,
+    Svg,
     Unknown,
 }
 
@@ -23,6 +24,7 @@ impl ImageFormat {
             ImageFormat::Gif => "gif",
             ImageFormat::Avif => "avif",
             ImageFormat::Jxl => "jxl",
+            ImageFormat::Svg => "svg",
             ImageFormat::Unknown => "bin",
         }
     }
@@ -37,12 +39,17 @@ impl ImageFormat {
             "gif" => ImageFormat::Gif,
             "avif" => ImageFormat::Avif,
             "jxl" => ImageFormat::Jxl,
+            "svg" | "svgz" => ImageFormat::Svg,
             _ => ImageFormat::Unknown,
         }
     }
 
     pub fn is_supported(&self) -> bool {
         !matches!(self, ImageFormat::Unknown)
+    }
+
+    pub fn can_encode(&self) -> bool {
+        !matches!(self, ImageFormat::Svg | ImageFormat::Unknown)
     }
 
     pub fn to_image_format(&self) -> Option<image::ImageFormat> {
@@ -287,6 +294,18 @@ impl Default for ResizeOptions {
     }
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct SvgOptions {
+    pub scale: f32,
+}
+
+impl Default for SvgOptions {
+    fn default() -> Self {
+        Self { scale: 1.0 }
+    }
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(default)]
 pub struct ConversionOptions {
@@ -300,6 +319,7 @@ pub struct ConversionOptions {
     pub jxl: JxlOptions,
     pub gif: GifOptions,
     pub bmp: BmpOptions,
+    pub svg: SvgOptions,
 }
 
 impl Default for ConversionOptions {
@@ -315,6 +335,7 @@ impl Default for ConversionOptions {
             jxl: JxlOptions::default(),
             gif: GifOptions::default(),
             bmp: BmpOptions::default(),
+            svg: SvgOptions::default(),
         }
     }
 }
@@ -471,6 +492,22 @@ mod tests {
         assert_eq!(ImageFormat::from_extension(".avif"), ImageFormat::Avif);
         assert_eq!(ImageFormat::from_extension(".jpg"), ImageFormat::Jpeg);
         assert_eq!(ImageFormat::from_extension(".jxl"), ImageFormat::Jxl);
+        assert_eq!(ImageFormat::from_extension(".svg"), ImageFormat::Svg);
+        assert_eq!(ImageFormat::from_extension(".svgz"), ImageFormat::Svg);
+        assert_eq!(ImageFormat::from_extension("SVG"), ImageFormat::Svg);
+        assert_eq!(ImageFormat::from_extension("SVGZ"), ImageFormat::Svg);
         assert_eq!(ImageFormat::from_extension("png"), ImageFormat::Png);
+        assert!(ImageFormat::Svg.is_supported());
+        assert!(!ImageFormat::Svg.can_encode());
+    }
+
+    #[test]
+    fn deserializes_partial_svg_options() {
+        let options: ConversionOptions =
+            serde_json::from_str(r#"{"svg": {"scale": 2.5}}"#).unwrap();
+        assert_eq!(options.svg.scale, 2.5);
+
+        let default_options: ConversionOptions = serde_json::from_str(r#"{}"#).unwrap();
+        assert_eq!(default_options.svg.scale, 1.0);
     }
 }
