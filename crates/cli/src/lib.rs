@@ -1,10 +1,10 @@
 mod ui;
 
 use morfpix_engine::{
-    convert, estimate_memory_from_header, estimate_memory_usage_with_options, AvifAlphaMode,
-    AvifBitDepth, AvifColorModel, BmpBitsPerPixel, ConversionOptions, GifRepeat, ImageFormat,
-    JpegSubsampling, ResizeFilter, ResizeOptions, MAX_IMAGE_HEIGHT, MAX_IMAGE_PIXELS,
-    MAX_IMAGE_WIDTH, MAX_INPUT_FILE_SIZE, MAX_REASONABLE_MEMORY_ESTIMATE,
+    convert_with_base_dir, estimate_memory_from_header, estimate_memory_usage_with_options,
+    AvifAlphaMode, AvifBitDepth, AvifColorModel, BmpBitsPerPixel, ConversionOptions, GifRepeat,
+    ImageFormat, JpegSubsampling, ResizeFilter, ResizeOptions, MAX_IMAGE_HEIGHT, MAX_IMAGE_PIXELS,
+    MAX_IMAGE_WIDTH, MAX_INPUT_FILE_SIZE, MAX_REASONABLE_MEMORY_ESTIMATE, MAX_SVG_SCALE,
 };
 use std::collections::HashSet;
 use std::env;
@@ -15,7 +15,7 @@ use std::time::Instant;
 use ui::{format_bytes, print_batch_summary, print_help, print_result, BatchItemResult, Styler};
 
 const SUPPORTED_EXTENSIONS: &[&str] = &[
-    "jpg", "jpeg", "jfif", "png", "apng", "webp", "bmp", "gif", "avif", "jxl", "svg",
+    "jpg", "jpeg", "jfif", "png", "apng", "webp", "bmp", "gif", "avif", "jxl", "svg", "svgz",
 ];
 
 struct CliArgs {
@@ -613,6 +613,34 @@ fn parse_args(args: &[String], styler: &Styler, cmd_name: &str) -> Option<CliArg
                         std::process::exit(1);
                     }
                 };
+            }
+            "--scale" | "--svg-scale" => {
+                i += 1;
+                if i >= args.len() {
+                    missing_value(arg, styler);
+                }
+                match args[i].parse::<f32>() {
+                    Ok(scale) if scale.is_finite() && scale > 0.0 && scale <= MAX_SVG_SCALE => {
+                        options.svg.scale = scale;
+                    }
+                    Ok(scale) if scale.is_finite() && scale > MAX_SVG_SCALE => {
+                        eprintln!(
+                            "{} SVG scale factor ({}) exceeds maximum allowed limit ({})",
+                            styler.red("Error:"),
+                            scale,
+                            MAX_SVG_SCALE
+                        );
+                        std::process::exit(1);
+                    }
+                    _ => {
+                        eprintln!(
+                            "{} SVG scale factor must be a positive number between 0 and {}",
+                            styler.red("Error:"),
+                            MAX_SVG_SCALE
+                        );
+                        std::process::exit(1);
+                    }
+                }
             }
             option if option.starts_with('-') => {
                 eprintln!("{} Unknown option '{}'", styler.red("Error:"), option);
@@ -1486,22 +1514,23 @@ pub fn run() {
             data = reread_data;
         }
 
-        let (output, result) = match convert(&data, &conversion_options) {
-            Ok(output) => output,
-            Err(error) => {
-                let mut guard = state.lock().unwrap();
-                guard.3 += 1;
-                eprintln!(
-                    "  [{}/{}] {}: {}",
-                    guard.3,
-                    files.len(),
-                    input.path.display(),
-                    styler.red(&error)
-                );
-                guard.2 += 1;
-                return;
-            }
-        };
+        let (output, result) =
+            match convert_with_base_dir(&data, &conversion_options, input.path.parent()) {
+                Ok(output) => output,
+                Err(error) => {
+                    let mut guard = state.lock().unwrap();
+                    guard.3 += 1;
+                    eprintln!(
+                        "  [{}/{}] {}: {}",
+                        guard.3,
+                        files.len(),
+                        input.path.display(),
+                        styler.red(&error)
+                    );
+                    guard.2 += 1;
+                    return;
+                }
+            };
 
         let out_path = output_path(input, cli.output.as_deref(), result.output_format, batch);
 

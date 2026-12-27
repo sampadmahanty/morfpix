@@ -11,7 +11,7 @@ A small command-line image compression and format conversion tool written in Rus
 ## Scope
 
 - Compress and convert images between JPEG, PNG, WebP, GIF, BMP, AVIF, and JPEG XL (JXL).
-- Rasterize SVG inputs to any supported raster format (defaults to PNG when `--format` is omitted).
+- Rasterize SVG and SVGZ inputs to any supported raster format (defaults to PNG when `--format` is omitted).
 - Process a single file or a directory of images (batch mode).
 - Modular design with core image processing logic isolated in `crates/engine`.
 
@@ -86,6 +86,7 @@ mpix [OPTIONS] <DIRECTORY>
 | `--width <PX>`            | Target width in pixels (preserves aspect ratio)                                           |
 | `--height <PX>`           | Target height in pixels (preserves aspect ratio)                                          |
 | `--filter <FILTER>`       | Resize filter: `lanczos3`, `catmullrom`, `triangle`, `nearest`, `gaussian` (default: `lanczos3`) |
+| `--scale <FACTOR>`        | SVG rasterization scale factor, e.g. `2` or `4` (default: `1`, max: `100`)                |
 | `-j, --jobs <N>`          | Concurrent jobs for batch mode, `0` = all cores (default: auto up to 4)                    |
 | `-h, --help`              | Print help                                                                                |
 | `-V, --version`           | Print version                                                                             |

@@ -117,6 +117,9 @@ pub fn print_help(styler: &Styler, cmd_name: &str) {
     println!(
         "        --filter <FILTER>    Resize filter: lanczos3, catmullrom, triangle, nearest, gaussian (default: lanczos3)"
     );
+    println!(
+        "        --scale <FACTOR>     SVG rasterization scale factor, e.g. 2 or 4 (default: 1, max: 100)"
+    );
     println!("    -j, --jobs <N>           Concurrent jobs for batch mode, 0 = all cores (default: auto up to 4)");
     println!("    -h, --help               Print this help manual");
     println!("    -V, --version            Print version information");

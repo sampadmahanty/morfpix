@@ -1,12 +1,17 @@
 use crate::types::ImageFormat;
+use flate2::read::GzDecoder;
 use image::metadata::Orientation;
 use image::{DynamicImage, ImageBuffer, ImageDecoder, ImageReader};
 use jxl_oxide::integration::JxlDecoder;
 use oxideav_avif::DecodeOptions;
 use qcms::{DataType, Intent, Profile, Transform};
 use resvg::{tiny_skia, usvg};
-use std::io::Cursor;
+use std::io::{Cursor, Read};
+use std::path::Path;
 use std::sync::OnceLock;
+
+pub const MAX_SVG_DECOMPRESSED_SIZE: u64 = 64 * 1024 * 1024;
+pub const MAX_SVG_SCALE: f32 = 100.0;
 
 pub const MAX_IMAGE_WIDTH: u32 = 16_384;
 pub const MAX_IMAGE_HEIGHT: u32 = 16_384;
@@ -42,7 +47,7 @@ pub fn decode_image(data: &[u8]) -> Result<DynamicImage, String> {
 
 pub fn decode_image_with_format(data: &[u8], format: ImageFormat) -> Result<DynamicImage, String> {
     if format == ImageFormat::Svg {
-        return decode_svg(data, None, None);
+        return decode_svg(data, None, None, 1.0, None);
     }
 
     let (mut img, orientation, icc_profile) = match format {
@@ -65,14 +70,55 @@ fn svg_font_resolver() -> &'static usvg::FontdbResolver {
     RESOLVER.get_or_init(usvg::FontdbResolver::system)
 }
 
-fn parse_svg_tree(data: &[u8]) -> Result<usvg::Tree, String> {
-    let options = usvg::Options::default();
+pub(super) fn validate_svg_scale(scale: f32) -> Result<f32, String> {
+    if !scale.is_finite() || scale <= 0.0 {
+        return Err("SVG scale factor must be a finite positive number".to_string());
+    }
+    if scale > MAX_SVG_SCALE {
+        return Err(format!(
+            "SVG scale factor ({}) exceeds maximum allowed limit ({})",
+            scale, MAX_SVG_SCALE
+        ));
+    }
+    Ok(scale)
+}
+
+fn decompress_svgz_bounded(data: &[u8]) -> Result<Vec<u8>, String> {
+    let mut decoder = GzDecoder::new(data).take(MAX_SVG_DECOMPRESSED_SIZE + 1);
+    let mut decoded = Vec::new();
+    decoder
+        .read_to_end(&mut decoded)
+        .map_err(|e| format!("Failed to decompress SVGZ data: {}", e))?;
+    if decoded.len() as u64 > MAX_SVG_DECOMPRESSED_SIZE {
+        return Err(format!(
+            "Decompressed SVGZ data exceeds maximum allowed limit ({} MB)",
+            MAX_SVG_DECOMPRESSED_SIZE / (1024 * 1024)
+        ));
+    }
+    Ok(decoded)
+}
+
+fn parse_svg_tree(data: &[u8], resources_dir: Option<&Path>) -> Result<usvg::Tree, String> {
+    let options = usvg::Options {
+        resources_dir: resources_dir.map(Path::to_path_buf),
+        ..usvg::Options::default()
+    };
     let resolvers = usvg::Resolvers {
         font: svg_font_resolver(),
         ..usvg::Resolvers::default()
     };
-    usvg::Tree::from_data(data, &options, &resolvers)
-        .map_err(|e| format!("Failed to parse SVG image: {}", e))
+    // Decompress SVGZ ourselves with a hard size limit instead of relying on
+    // usvg's unbounded read_to_end().
+    if data.starts_with(&[0x1F, 0x8B]) {
+        let decompressed = decompress_svgz_bounded(data)?;
+        let text = std::str::from_utf8(&decompressed)
+            .map_err(|_| "Decompressed SVGZ data is not valid UTF-8".to_string())?;
+        usvg::Tree::from_str(text, &options, &resolvers)
+            .map_err(|e| format!("Failed to parse SVG image: {}", e))
+    } else {
+        usvg::Tree::from_data(data, &options, &resolvers)
+            .map_err(|e| format!("Failed to parse SVG image: {}", e))
+    }
 }
 
 fn svg_intrinsic_dimensions(tree: &usvg::Tree) -> Result<(u32, u32), String> {
@@ -86,7 +132,7 @@ fn svg_intrinsic_dimensions(tree: &usvg::Tree) -> Result<(u32, u32), String> {
 }
 
 pub(super) fn read_svg_dimensions(data: &[u8]) -> Option<(u32, u32)> {
-    let tree = parse_svg_tree(data).ok()?;
+    let tree = parse_svg_tree(data, None).ok()?;
     svg_intrinsic_dimensions(&tree).ok()
 }
 
@@ -94,15 +140,22 @@ pub(super) fn decode_svg(
     data: &[u8],
     target_width: Option<u32>,
     target_height: Option<u32>,
+    scale: f32,
+    resources_dir: Option<&Path>,
 ) -> Result<DynamicImage, String> {
-    let tree = parse_svg_tree(data)?;
+    let tree = parse_svg_tree(data, resources_dir)?;
     let (orig_w, orig_h) = svg_intrinsic_dimensions(&tree)?;
 
     let (render_w, render_h) = if target_width.is_some() || target_height.is_some() {
         super::calculate_resize_dimensions(orig_w, orig_h, target_width, target_height)?
     } else {
-        validate_dimensions(orig_w, orig_h)?;
-        (orig_w, orig_h)
+        let valid_scale = validate_svg_scale(scale)?;
+        let scaled_w =
+            ((orig_w as f64 * valid_scale as f64).round().max(1.0)).min(u32::MAX as f64) as u32;
+        let scaled_h =
+            ((orig_h as f64 * valid_scale as f64).round().max(1.0)).min(u32::MAX as f64) as u32;
+        validate_dimensions(scaled_w, scaled_h)?;
+        (scaled_w, scaled_h)
     };
 
     let alloc_bytes = (render_w as u64)

@@ -1,4 +1,8 @@
 use crate::types::ImageFormat;
+use flate2::read::GzDecoder;
+use std::io::Read;
+
+const SVG_HEADER_PROBE_BYTES: usize = 65_536;
 
 pub fn detect_format(data: &[u8]) -> ImageFormat {
     if is_jxl(data) {
@@ -7,7 +11,7 @@ pub fn detect_format(data: &[u8]) -> ImageFormat {
     if oxideav_avif::probe(data) {
         return ImageFormat::Avif;
     }
-    if is_svg(data) {
+    if is_svg(data) || is_svgz(data) {
         return ImageFormat::Svg;
     }
     image::guess_format(data)
@@ -47,11 +51,21 @@ pub(crate) fn is_svg(data: &[u8]) -> bool {
         return false;
     }
 
-    let probe = &trimmed[..trimmed.len().min(4096)];
+    let probe = &trimmed[..trimmed.len().min(SVG_HEADER_PROBE_BYTES)];
     probe.windows(4).enumerate().any(|(i, window)| {
         window == b"<svg"
             && probe
                 .get(i + 4)
                 .is_some_and(|b| b.is_ascii_whitespace() || *b == b'>' || *b == b'/')
     })
+}
+
+pub(crate) fn is_svgz(data: &[u8]) -> bool {
+    if !data.starts_with(&[0x1F, 0x8B]) {
+        return false;
+    }
+    let mut header = Vec::new();
+    let mut decoder = GzDecoder::new(data).take(SVG_HEADER_PROBE_BYTES as u64);
+    let _ = decoder.read_to_end(&mut header);
+    !header.is_empty() && is_svg(&header)
 }

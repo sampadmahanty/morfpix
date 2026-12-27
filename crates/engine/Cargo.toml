@@ -10,6 +10,7 @@ license = "MIT OR Apache-2.0"
 
 [dependencies]
 bytemuck = "1"
+flate2 = "1"
 image = { version = "0.25", default-features = false, features = ["jpeg", "png", "webp", "bmp", "gif"] }
 jxl-oxide = { version = "0.12", features = ["image"] }
 mozjpeg-rs = { version = "0.9", default-features = false }
