@@ -1613,4 +1613,33 @@ mod tests {
         assert_eq!(bw, MAX_IMAGE_WIDTH);
         assert!(bh <= 1639);
     }
+
+    #[test]
+    fn converts_rgba8_directly_and_validates_inputs() {
+        let rgba = [255, 0, 0, 255].repeat(20 * 10);
+        let options = ConversionOptions {
+            format: Some(ImageFormat::WebP),
+            resize: Some(ResizeOptions {
+                width: Some(40),
+                height: None,
+                filter: ResizeFilter::Nearest,
+            }),
+            ..Default::default()
+        };
+        let (output, result) = convert_rgba8(20, 10, rgba, 1234, &options).unwrap();
+        assert_eq!(result.output_format, ImageFormat::WebP);
+        assert_eq!((result.width, result.height), (40, 20));
+        assert_eq!(result.input_size_bytes, 1234);
+        assert_eq!(detect_format(&output), ImageFormat::WebP);
+
+        // Mismatched buffer length must error
+        assert!(convert_rgba8(10, 10, vec![0; 12], 12, &ConversionOptions::default()).is_err());
+
+        // SVG output encoding must be rejected
+        let svg_opts = ConversionOptions {
+            format: Some(ImageFormat::Svg),
+            ..Default::default()
+        };
+        assert!(convert_rgba8(1, 1, vec![0, 0, 0, 255], 4, &svg_opts).is_err());
+    }
 }

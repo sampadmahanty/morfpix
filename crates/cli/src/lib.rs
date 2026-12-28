@@ -1461,8 +1461,32 @@ pub fn run() {
         };
 
         if pdf::is_pdf_extension(&input.path) || pdf::is_pdf_magic(&header_buf[..header_len]) {
-            let total_pages = match pdf::page_count(&input.path) {
-                Ok(n) => n,
+            let scale = if cli.explicit_scale {
+                cli.options.svg.scale
+            } else {
+                pdf::DEFAULT_PDF_SCALE
+            };
+
+            // Bug 5: validate PDF scale once before opening or looping over pages.
+            if !cli.scale_max {
+                if let Err(error) = pdf::validate_pdf_scale(scale) {
+                    let mut guard = state.lock().unwrap();
+                    guard.3 += 1;
+                    eprintln!(
+                        "  [{}/{}] {}: {}",
+                        guard.3,
+                        files.len(),
+                        input.path.display(),
+                        styler.red(&error)
+                    );
+                    guard.2 += 1;
+                    return;
+                }
+            }
+
+            // Bug 6: open the PDF document once and reuse the handle for every page.
+            let doc = match pdf::PdfDocument::open(&input.path) {
+                Ok(d) => d,
                 Err(error) => {
                     let mut guard = state.lock().unwrap();
                     guard.3 += 1;
@@ -1477,6 +1501,7 @@ pub fn run() {
                     return;
                 }
             };
+            let total_pages = doc.page_count();
 
             let spec = cli.pages.as_deref().unwrap_or("all");
             let selected_pages = match pdf::parse_page_selection(spec, total_pages) {
@@ -1496,11 +1521,44 @@ pub fn run() {
                 }
             };
 
-            let scale = if cli.explicit_scale {
-                cli.options.svg.scale
-            } else {
-                pdf::DEFAULT_PDF_SCALE
-            };
+            // Bug 1: reject a file-like -o path when converting multiple pages of a single PDF.
+            if !batch && selected_pages.len() > 1 {
+                if let Some(output_dir) = &cli.output {
+                    if !is_directory_target(output_dir) {
+                        let mut guard = state.lock().unwrap();
+                        guard.3 += 1;
+                        eprintln!(
+                            "  [{}/{}] {}: {} Output path '{}' must be a directory when converting multiple PDF pages",
+                            guard.3,
+                            files.len(),
+                            input.path.display(),
+                            styler.red("Error:"),
+                            output_dir.display()
+                        );
+                        guard.2 += 1;
+                        return;
+                    }
+                    if fs::symlink_metadata(output_dir)
+                        .map(|m| m.file_type().is_symlink())
+                        .unwrap_or(false)
+                        || check_parent_symlinks(output_dir).is_err()
+                    {
+                        let mut guard = state.lock().unwrap();
+                        guard.3 += 1;
+                        eprintln!(
+                            "  [{}/{}] {}: {} Refusing to write to symlink destination '{}'",
+                            guard.3,
+                            files.len(),
+                            input.path.display(),
+                            styler.red("Error:"),
+                            output_dir.display()
+                        );
+                        guard.2 += 1;
+                        return;
+                    }
+                }
+            }
+
             let (resize_w, resize_h) = conversion_options
                 .resize
                 .as_ref()
@@ -1517,31 +1575,64 @@ pub fn run() {
                 .into_owned();
             let target_fmt = page_opts.format.unwrap_or(ImageFormat::Png);
 
+            // Bug 4: track aggregate output and increment file progress/stats once per PDF.
+            let mut total_output_bytes = 0usize;
+            let mut any_page_succeeded = false;
+            let mut any_page_failed = false;
+
             for page_num in &selected_pages {
                 let page_start = Instant::now();
-                let rendered = match pdf::render_page(
-                    &input.path,
+
+                // Bug 3: acquire a memory budget permit before allocating each page raster buffer.
+                let page_estimate = match doc.estimate_page_memory(
                     *page_num,
                     scale,
                     cli.scale_max,
                     resize_w,
                     resize_h,
+                    file_size,
                 ) {
-                    Ok(r) => r,
+                    Ok(est) => est,
                     Err(error) => {
-                        let mut guard = state.lock().unwrap();
-                        guard.3 += 1;
                         eprintln!(
-                            "  [{}] {} (page {}): {}",
-                            guard.3,
+                            "  {} (page {}): {}",
                             input.path.display(),
                             page_num,
                             styler.red(&error)
                         );
-                        guard.2 += 1;
+                        any_page_failed = true;
                         continue;
                     }
                 };
+                if page_estimate > MAX_REASONABLE_MEMORY_ESTIMATE {
+                    eprintln!(
+                        "  {} (page {}): {} Memory estimate ({} MB) exceeds maximum allowed limit ({} MB)",
+                        input.path.display(),
+                        page_num,
+                        styler.red("Error:"),
+                        page_estimate / (1024 * 1024),
+                        MAX_REASONABLE_MEMORY_ESTIMATE / (1024 * 1024)
+                    );
+                    any_page_failed = true;
+                    continue;
+                }
+                let permit = memory_budget.acquire(page_estimate);
+
+                let rendered =
+                    match doc.render_page(*page_num, scale, cli.scale_max, resize_w, resize_h) {
+                        Ok(r) => r,
+                        Err(error) => {
+                            drop(permit);
+                            eprintln!(
+                                "  {} (page {}): {}",
+                                input.path.display(),
+                                page_num,
+                                styler.red(&error)
+                            );
+                            any_page_failed = true;
+                            continue;
+                        }
+                    };
 
                 let (output, mut result) = match convert_rgba8(
                     rendered.width,
@@ -1552,16 +1643,14 @@ pub fn run() {
                 ) {
                     Ok(res) => res,
                     Err(error) => {
-                        let mut guard = state.lock().unwrap();
-                        guard.3 += 1;
+                        drop(permit);
                         eprintln!(
-                            "  [{}] {} (page {}): {}",
-                            guard.3,
+                            "  {} (page {}): {}",
                             input.path.display(),
                             page_num,
                             styler.red(&error)
                         );
-                        guard.2 += 1;
+                        any_page_failed = true;
                         continue;
                     }
                 };
@@ -1597,21 +1686,21 @@ pub fn run() {
                 let out_path = {
                     let mut guard = state.lock().unwrap();
                     if same_path(&input.path, &out_path) {
-                        guard.3 += 1;
+                        drop(guard);
+                        drop(permit);
                         eprintln!(
                             "{} Refusing to overwrite input file '{}'",
                             styler.red("Error:"),
                             input.path.display()
                         );
-                        guard.2 += 1;
+                        any_page_failed = true;
                         continue;
                     }
                     unique_output_path(out_path, &mut guard.0)
                 };
 
                 if let Err(error) = safe_write_output(&out_path, &output) {
-                    let mut guard = state.lock().unwrap();
-                    guard.3 += 1;
+                    drop(permit);
                     match error {
                         WriteOutputError::SymlinkDestination => {
                             eprintln!(
@@ -1637,12 +1726,12 @@ pub fn run() {
                             );
                         }
                     }
-                    guard.2 += 1;
+                    any_page_failed = true;
                     continue;
                 }
 
-                let mut guard = state.lock().unwrap();
-                guard.3 += 1;
+                total_output_bytes = total_output_bytes.saturating_add(result.output_size_bytes);
+                any_page_succeeded = true;
                 println!(
                     "  [page {}/{}] {} -> {} ({} x {} px, {}, {} ms)",
                     page_num,
@@ -1654,10 +1743,19 @@ pub fn run() {
                     format_bytes(result.output_size_bytes),
                     result.duration_ms
                 );
+                drop(permit);
+            }
+
+            let mut guard = state.lock().unwrap();
+            guard.3 += 1;
+            if any_page_succeeded {
                 guard.1.push(BatchItemResult {
-                    input_size: result.input_size_bytes,
-                    output_size: result.output_size_bytes,
+                    input_size: file_size,
+                    output_size: total_output_bytes,
                 });
+            }
+            if any_page_failed {
+                guard.2 += 1;
             }
             return;
         }

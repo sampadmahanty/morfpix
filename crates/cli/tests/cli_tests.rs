@@ -2226,5 +2226,78 @@ fn test_cli_pdf_to_images_and_options() {
         .expect("Failed to execute morfpix");
     assert!(!bad.status.success());
 
+    // Regression (Bug 1): multi-page PDF with file-like -o out.png must fail and not create out.png/
+    let file_out = test_dir.join("out.png");
+    let bad_out = Command::new(get_bin_path())
+        .arg(&pdf_path)
+        .arg("-o")
+        .arg(&file_out)
+        .output()
+        .expect("Failed to execute morfpix");
+    assert!(!bad_out.status.success());
+    assert!(
+        !file_out.exists(),
+        "must not create directory named out.png"
+    );
+    let bad_out_stderr = String::from_utf8_lossy(&bad_out.stderr);
+    assert!(
+        bad_out_stderr.contains("must be a directory"),
+        "Unexpected stderr: {}",
+        bad_out_stderr
+    );
+
+    // Regression (Bug 5): --scale > 20 prints the error once, not once per page
+    let bad_scale = Command::new(get_bin_path())
+        .arg(&pdf_path)
+        .arg("--scale")
+        .arg("50")
+        .output()
+        .expect("Failed to execute morfpix");
+    assert!(!bad_scale.status.success());
+    let scale_stderr = String::from_utf8_lossy(&bad_scale.stderr);
+    assert_eq!(
+        scale_stderr
+            .matches("exceeds maximum allowed limit")
+            .count(),
+        1,
+        "Expected single scale error, got: {}",
+        scale_stderr
+    );
+
+    // Regression (Bug 7): bare "-" in --pages is rejected
+    let bad_dash = Command::new(get_bin_path())
+        .arg(&pdf_path)
+        .arg("--pages")
+        .arg("-")
+        .output()
+        .expect("Failed to execute morfpix");
+    assert!(!bad_dash.status.success());
+
+    // Regression (Bug 4): batch summary counts PDF input size once, not once per page
+    let batch_dir = test_dir.join("batch_in");
+    let batch_out = test_dir.join("batch_out");
+    std::fs::create_dir_all(&batch_dir).unwrap();
+    let pdf_bytes = build_cli_test_two_page_pdf();
+    std::fs::write(batch_dir.join("two.pdf"), &pdf_bytes).unwrap();
+    let batch = Command::new(get_bin_path())
+        .arg(&batch_dir)
+        .arg("-o")
+        .arg(&batch_out)
+        .output()
+        .expect("Failed to execute morfpix");
+    assert!(
+        batch.status.success(),
+        "Batch PDF failed: {}",
+        String::from_utf8_lossy(&batch.stderr)
+    );
+    let batch_stdout = String::from_utf8_lossy(&batch.stdout);
+    let expected_size = format!("{} B", pdf_bytes.len());
+    assert!(
+        batch_stdout.contains(&expected_size),
+        "Expected batch summary to report single PDF size '{}' (not 2x), stdout:\n{}",
+        expected_size,
+        batch_stdout
+    );
+
     let _ = std::fs::remove_dir_all(&test_dir);
 }
