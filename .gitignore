@@ -17,3 +17,9 @@ dist/
 # Test output fixtures
 tests/fixtures/*.compressed.*
 tests/output/
+
+# Android local build artifacts
+apps/android/.gradle/
+apps/android/local.properties
+apps/android/**/build/
+apps/android/app/src/main/jniLibs/
