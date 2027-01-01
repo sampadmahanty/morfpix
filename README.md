@@ -91,7 +91,7 @@ mpix [OPTIONS] <DIRECTORY>
 | `-h, --help`              | Print help                                                                                |
 | `-V, --version`           | Print version                                                                             |
 
-When `--format` is omitted, the input format is kept. When `--output` is omitted, files are written next to their source as `<stem>.<new-extension>`, or `<stem>-compressed.<extension>` if the format is unchanged.
+When `--format` is omitted, raster inputs keep their original format while SVG/SVGZ inputs default to PNG. When `--output` is omitted, files are written next to their source as `<stem>.<new-extension>`, or `<stem>-compressed.<extension>` if the format is unchanged.
 
 ### Behavior notes
 
@@ -106,10 +106,16 @@ When `--format` is omitted, the input format is kept. When `--output` is omitted
 - JXL options (`-e, --effort <1-9>`, `-t, --threads`) control compression effort and threading. JXL output is lossless modular mode, so `--quality` has no effect on it.
 - GIF options (`--gif-repeat`, `--gif-speed`) control repetition looping behavior and NeuQuant color quantization speed/quality.
 - BMP options (`--bmp-bpp`) control bits per pixel: `8` (grayscale palette), `24` (RGB), `32` (RGBA with alpha), or `auto` (preserves alpha in 32-bit if present, otherwise 24-bit RGB or 8-bit grayscale).
-- Resizing requires at least one dimension (`--width` or `--height`). Reject zero, malformed, or unreasonable dimensions (exceeding 16,384 px per dimension or 100,000,000 total pixels).
+- Resizing requires at least one dimension (`--width` or `--height`). Rejects zero, malformed, or unreasonable dimensions (exceeding 16,384 px per dimension or 100,000,000 total pixels).
 - When only width or height is provided, input aspect ratio is preserved. When both are supplied, the image is fitted within the requested bounding box while preserving aspect ratio; it is never stretched.
 - Default resize filter is Lanczos3 (`lanczos3`), providing high-quality sharp resampling; `catmullrom` (bicubic), `triangle` (bilinear), `nearest` (nearest neighbor), and `gaussian` are also supported via `--filter`.
 - Resizing is applied after EXIF orientation is normalized (so rotated photos resize upright) and ICC profiles are color-managed to sRGB, and before encoding. Output metadata is omitted consistent with general conversions.
+- SVG and SVGZ are supported as input formats only; specifying `-f svg` as an output format is rejected.
+- SVG inputs are rasterized at their intrinsic size (`scale = 1`) by default. Use `--scale <FACTOR>` (alias: `--svg-scale`, range `(0, 100]`) to render at a higher resolution, or pass `--width`/`--height` to rasterize directly at the target vector dimensions (explicit dimensions take precedence over `--scale`).
+- Relative external `<image href="...">` assets located alongside an input SVG are resolved automatically by the CLI (and via `convert_with_base_dir` in `morfpix-engine`).
+- System fonts are loaded lazily only when an SVG contains `<text>` elements.
+- SVG header detection scans the first 64 KiB, and SVGZ decompression is capped at 64 MiB. Non-SVG gzip files are rejected during format detection.
+- Premultiplied RGBA8 output from the SVG rasterizer is converted to straight RGBA8 before encoding to preserve semi-transparent edges accurately.
 - Animated GIF, WebP, AVIF, and JXL inputs are converted from their first frame only when converting without resize flags. When resizing is requested, animated inputs are rejected with a clear error rather than silently dropping animation frames.
 - Existing behavior is unchanged when neither `--width` nor `--height` is supplied.
 - Converting an image with transparency to JPEG drops the alpha channel. BMP preserves alpha by default in 32-bit mode unless 24-bit is forced via `--bmp-bpp 24`.
@@ -122,7 +128,7 @@ When `--format` is omitted, the input format is kept. When `--output` is omitted
 - JPEG uses MozJPEG, PNG uses `image-rs` (with optional oxiPNG optimization and Adam7 interlacing), and WebP uses libwebp.
 - AVIF encoding uses `ravif` (rav1e-based) with `asm` enabled (ARM64 NEON kernels on `aarch64`; `nasm-rs` on `x86_64`); AVIF decoding uses `oxideav-avif`.
 - JXL uses `zune-jpegxl` for lossless encoding and `jxl-oxide` for decoding.
-- SVG input rasterization uses `resvg` (pure Rust, with `tiny-skia` and `usvg`).
+- SVG/SVGZ input rasterization uses `resvg` (pure Rust, with `tiny-skia` and `usvg`) and `flate2` for bounded gzip decompression.
 
 ### Examples
 
@@ -146,10 +152,22 @@ morfpix photo.png -f jpeg -q 85 --baseline --subsample 444
 morfpix photo.jpg -f png --png-level 4 --interlace -o photo.png
 
 # Convert an image to GIF with infinite loop and high-quality quantization
-morfpix photo.png -f gif --repeat infinite --gif-speed 5
+morfpix photo.png -f gif --gif-repeat infinite --gif-speed 5
 
 # Convert an image to 24-bit RGB BMP (stripping alpha for legacy tools)
 morfpix photo.png -f bmp --bmp-bpp 24
+
+# Rasterize an SVG to PNG (default output format)
+morfpix icon.svg
+
+# Rasterize an SVG at 4x scale and optimize the PNG losslessly with oxipng
+morfpix diagram.svg --scale 4 --optimize -o diagram.png
+
+# Rasterize an SVG directly to WebP at 800px width
+morfpix logo.svg -f webp --width 800 -q 85
+
+# Rasterize a compressed SVGZ to AVIF
+morfpix illustration.svgz -f avif -q 70 -o illustration.avif
 
 # Resize an image to 800px width (preserving aspect ratio)
 morfpix photo.png --width 800

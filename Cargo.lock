@@ -1024,7 +1024,7 @@ dependencies = [
 
 [[package]]
 name = "morfpix"
-version = "1.1.0"
+version = "1.2.0"
 dependencies = [
  "image",
  "libc",
@@ -1043,7 +1043,7 @@ dependencies = [
 
 [[package]]
 name = "morfpix-engine"
-version = "1.1.0"
+version = "1.2.0"
 dependencies = [
  "bytemuck",
  "fast_image_resize",
