@@ -9,11 +9,9 @@ import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.gestures.calculatePan
 import androidx.compose.foundation.gestures.calculateZoom
-import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
@@ -24,7 +22,6 @@ import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
-import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -55,6 +52,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.draw.drawWithContent
+import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ShaderBrush
@@ -83,7 +81,6 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
-import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import com.morfpix.app.ConversionOutput
 import com.morfpix.app.FileUtils
@@ -111,9 +108,13 @@ fun PreviewStage(
         else -> 0
     }
     var peekingOriginal by remember { mutableStateOf(false) }
-    var zoom by remember(input.file.absolutePath, effectiveViewMode) { mutableFloatStateOf(1f) }
-    var panOffset by remember(input.file.absolutePath, effectiveViewMode) { mutableStateOf(Offset.Zero) }
+    var zoom by remember { mutableFloatStateOf(1f) }
+    var panOffset by remember { mutableStateOf(Offset.Zero) }
 
+    LaunchedEffect(input.file.absolutePath, effectiveViewMode) {
+        zoom = 1f
+        panOffset = Offset.Zero
+    }
     LaunchedEffect(effectiveViewMode, output?.file?.absolutePath) {
         peekingOriginal = false
     }
@@ -416,6 +417,8 @@ private fun ZoomableImageSurface(
     val imageBitmap = remember(bitmap) { bitmap.asImageBitmap() }
     val latestZoom by rememberUpdatedState(zoom)
     val latestPan by rememberUpdatedState(panOffset)
+    val latestOnZoomPanChange by rememberUpdatedState(onZoomPanChange)
+    val latestOnPeekChange by rememberUpdatedState(onPeekChange)
 
     Box(
         modifier = Modifier
@@ -425,18 +428,18 @@ private fun ZoomableImageSurface(
                 detectTapGestures(
                     onDoubleTap = {
                         if (latestZoom > 1.2f) {
-                            onZoomPanChange(1f, Offset.Zero)
+                            latestOnZoomPanChange(1f, Offset.Zero)
                         } else {
-                            onZoomPanChange(2.5f, Offset.Zero)
+                            latestOnZoomPanChange(2.5f, Offset.Zero)
                         }
                     },
                     onPress = {
                         if (allowHoldToPeek) {
-                            onPeekChange(true)
+                            latestOnPeekChange(true)
                             try {
                                 tryAwaitRelease()
                             } finally {
-                                onPeekChange(false)
+                                latestOnPeekChange(false)
                             }
                         }
                     },
@@ -466,7 +469,7 @@ private fun ZoomableImageSurface(
                                         y = (localPan.y + panChange.y).coerceIn(-maxY, maxY),
                                     )
                                 }
-                                onZoomPanChange(localZoom, localPan)
+                                latestOnZoomPanChange(localZoom, localPan)
                                 event.changes.forEach {
                                     if (it.positionChanged()) it.consume()
                                 }
@@ -500,9 +503,17 @@ private fun SplitCompareSurface(
     name: String,
     hapticsEnabled: Boolean,
 ) {
-    var fraction by remember(original, converted) { mutableFloatStateOf(0.5f) }
-    val showOrigPill by remember { derivedStateOf { fraction > 0.24f } }
-    val showConvPill by remember { derivedStateOf { fraction < 0.76f } }
+    // Keep a single stable MutableFloatState across re-conversions so pointerInput &
+    // derivedStateOf never hold a stale/orphaned state reference. Reset only when input changes.
+    var fraction by remember { mutableFloatStateOf(0.5f) }
+    LaunchedEffect(original) {
+        fraction = 0.5f
+    }
+    var containerWidthPx by remember { mutableFloatStateOf(1f) }
+    // Quantize integer percentage & pill visibility so semantics/pills never churn on sub-pixel drags.
+    val percentInt by remember { derivedStateOf { (fraction * 100f).roundToInt() } }
+    val showOrigPill by remember { derivedStateOf { percentInt > 24 } }
+    val showConvPill by remember { derivedStateOf { percentInt < 76 } }
     val origImage = remember(original) { original.asImageBitmap() }
     val convImage = remember(converted) { converted.asImageBitmap() }
     val origDesc = stringResource(R.string.cd_original_preview, name)
@@ -511,50 +522,86 @@ private fun SplitCompareSurface(
     val stateDescTemplate = stringResource(R.string.cd_split_state)
     val haptics = LocalHapticFeedback.current
     val density = LocalDensity.current
-    val dividerHalfPx = with(density) { 1.5.dp.roundToPx() }
-    val handleHalfPx = with(density) { 18.dp.roundToPx() }
-    val latestFraction by rememberUpdatedState(fraction)
+    val dividerHalfPx = with(density) { 1.5.dp.toPx() }
+    val handleHalfPx = with(density) { 18.dp.toPx() }
+    val latestHapticsEnabled by rememberUpdatedState(hapticsEnabled)
+    var hapticArmed by remember { mutableStateOf(true) }
 
     fun updateFraction(raw: Float) {
-        val prev = latestFraction
+        val prev = fraction
         val next = raw.coerceIn(0.06f, 0.94f)
         val snapped = if (abs(next - 0.5f) < 0.018f) 0.5f else next
-        if (hapticsEnabled && prev != 0.5f && snapped == 0.5f) {
+        if (snapped != 0.5f && abs(snapped - 0.5f) > 0.05f) {
+            hapticArmed = true
+        }
+        if (latestHapticsEnabled && hapticArmed && prev != 0.5f && snapped == 0.5f) {
+            hapticArmed = false
             haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
         }
-        fraction = snapped
+        if (snapped != prev) {
+            fraction = snapped
+        }
     }
 
-    BoxWithConstraints(
+    Box(
         modifier = Modifier
             .fillMaxSize()
             .clipToBounds()
+            .onSizeChanged { containerWidthPx = it.width.toFloat().coerceAtLeast(1f) }
             .semantics(mergeDescendants = true) {
                 contentDescription = compareDesc
-                stateDescription = String.format(Locale.US, stateDescTemplate, (fraction * 100f).roundToInt())
-                progressBarRangeInfo = ProgressBarRangeInfo(fraction, 0.06f..0.94f)
+                stateDescription = String.format(Locale.US, stateDescTemplate, percentInt)
+                progressBarRangeInfo = ProgressBarRangeInfo(percentInt / 100f, 0.06f..0.94f)
                 setProgress { target ->
                     updateFraction(target)
                     true
                 }
             }
             .pointerInput(Unit) {
-                detectTapGestures { offset ->
+                awaitEachGesture {
+                    val down = awaitFirstDown(requireUnconsumed = false)
                     val w = size.width.toFloat().coerceAtLeast(1f)
-                    updateFraction(offset.x / w)
-                }
-            }
-            .pointerInput(Unit) {
-                detectHorizontalDragGestures { change, _ ->
-                    change.consume()
-                    val w = size.width.toFloat().coerceAtLeast(1f)
-                    updateFraction(change.position.x / w)
+                    val touchSlop = viewConfiguration.touchSlop
+                    var dragged = false
+                    var totalDx = 0f
+                    var totalDy = 0f
+                    var lastX = down.position.x
+                    var lastY = down.position.y
+
+                    while (true) {
+                        val event = awaitPointerEvent()
+                        val change = event.changes.firstOrNull { it.id == down.id } ?: break
+                        if (!change.pressed) {
+                            if (!dragged) {
+                                updateFraction(change.position.x / w)
+                            }
+                            break
+                        }
+                        val dx = change.position.x - lastX
+                        val dy = change.position.y - lastY
+                        lastX = change.position.x
+                        lastY = change.position.y
+                        if (!dragged) {
+                            totalDx += dx
+                            totalDy += dy
+                            if (abs(totalDy) > touchSlop && abs(totalDy) > abs(totalDx)) {
+                                // Yield cleanly to parent verticalScroll.
+                                break
+                            }
+                            if (abs(totalDx) > touchSlop * 0.6f) {
+                                dragged = true
+                                change.consume()
+                                updateFraction(change.position.x / w)
+                            }
+                        } else {
+                            change.consume()
+                            updateFraction(change.position.x / w)
+                        }
+                    }
                 }
             },
         contentAlignment = Alignment.Center,
     ) {
-        val widthPx = constraints.maxWidth.toFloat()
-
         Image(
             bitmap = convImage,
             contentDescription = convDesc,
@@ -574,11 +621,13 @@ private fun SplitCompareSurface(
                     }
                 },
         )
-        // Crisp high-contrast split divider (subtle dark outline + solid white core)
+        // GPU-only translationX avoids layout/measure passes & shadow re-rasterization per frame.
         Box(
             modifier = Modifier
                 .align(Alignment.CenterStart)
-                .offset { IntOffset((widthPx * fraction).roundToInt() - dividerHalfPx, 0) }
+                .graphicsLayer {
+                    translationX = (containerWidthPx * fraction) - dividerHalfPx
+                }
                 .width(3.dp)
                 .fillMaxHeight()
                 .background(Color.Black.copy(alpha = 0.25f)),
@@ -594,10 +643,12 @@ private fun SplitCompareSurface(
         Surface(
             shape = CircleShape,
             color = MaterialTheme.colorScheme.surfaceContainerLowest,
-            shadowElevation = 6.dp,
+            shadowElevation = 4.dp,
             modifier = Modifier
                 .align(Alignment.CenterStart)
-                .offset { IntOffset((widthPx * fraction).roundToInt() - handleHalfPx, 0) }
+                .graphicsLayer {
+                    translationX = (containerWidthPx * fraction) - handleHalfPx
+                }
                 .size(36.dp),
         ) {
             Box(contentAlignment = Alignment.Center) {
@@ -609,22 +660,20 @@ private fun SplitCompareSurface(
                 )
             }
         }
-        if (showOrigPill) {
-            PreviewCornerPill(
-                text = stringResource(R.string.preview_original),
-                modifier = Modifier
-                    .align(Alignment.TopStart)
-                    .padding(8.dp),
-            )
-        }
-        if (showConvPill) {
-            PreviewCornerPill(
-                text = stringResource(R.string.preview_converted),
-                modifier = Modifier
-                    .align(Alignment.TopEnd)
-                    .padding(8.dp),
-            )
-        }
+        PreviewCornerPill(
+            text = stringResource(R.string.preview_original),
+            modifier = Modifier
+                .align(Alignment.TopStart)
+                .padding(8.dp)
+                .graphicsLayer { alpha = if (showOrigPill) 1f else 0f },
+        )
+        PreviewCornerPill(
+            text = stringResource(R.string.preview_converted),
+            modifier = Modifier
+                .align(Alignment.TopEnd)
+                .padding(8.dp)
+                .graphicsLayer { alpha = if (showConvPill) 1f else 0f },
+        )
     }
 }
 

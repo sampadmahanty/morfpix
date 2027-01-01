@@ -1074,6 +1074,27 @@ mod tests {
     }
 
     #[test]
+    fn mobile_json_avif_variants_parse_and_encode() {
+        let svg = br##"<svg xmlns="http://www.w3.org/2000/svg" width="32" height="32">
+            <rect width="32" height="32" fill="#0f766e"/>
+        </svg>"##;
+
+        for depth in ["auto", "8", "10", "eight", "ten"] {
+            let json = format!(
+                r#"{{"format":"avif","quality":62,"avif":{{"speed":8,"bit_depth":"{depth}","color_model":"ycbcr","alpha_mode":"clean","threads":2}}}}"#
+            );
+            let payload = convert_payload(svg, &json, None);
+            assert!(
+                payload.error.is_none(),
+                "AVIF bit_depth={depth} failed: {:?}",
+                payload.error
+            );
+            let bytes = payload.bytes.unwrap();
+            assert_eq!(detect_format(&bytes), ImageFormat::Avif);
+        }
+    }
+
+    #[test]
     fn render_preview_bytes_returns_png_without_temp_file() {
         let svg = br##"<svg xmlns="http://www.w3.org/2000/svg" width="64" height="32">
             <rect width="64" height="32" fill="#2563eb"/>

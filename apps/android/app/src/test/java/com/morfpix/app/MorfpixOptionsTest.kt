@@ -12,6 +12,15 @@ class MorfpixOptionsTest {
         assertEquals(QuickPreset.SMALLER, defaults.preset)
         assertEquals(OutputFormat.WEBP, defaults.options.format)
         assertEquals(78, defaults.options.quality)
+        assertEquals(AvifBitDepthOption.EIGHT, defaults.options.avifBitDepth)
+    }
+
+    @Test
+    fun avifGallerySupport_requiresAndroid12() {
+        assertFalse(MorfpixNative.isGallerySupportedOnDevice(OutputFormat.AVIF, sdkInt = 30))
+        assertTrue(MorfpixNative.isGallerySupportedOnDevice(OutputFormat.AVIF, sdkInt = 31))
+        assertTrue(MorfpixNative.isGallerySupportedOnDevice(OutputFormat.WEBP, sdkInt = 26))
+        assertFalse(MorfpixNative.isGallerySupportedOnDevice(OutputFormat.JXL, sdkInt = 35))
     }
 
     @Test
@@ -31,7 +40,7 @@ class MorfpixOptionsTest {
                 avifSpeed = 3,
                 avifBitDepth = AvifBitDepthOption.TEN,
                 avifColorModel = AvifColorModelOption.RGB,
-                avifAlphaMode = AvifAlphaModeOption.PREMULTIPLIED,
+                avifAlphaMode = AvifAlphaModeOption.DIRTY,
                 avifAlphaQuality = 90,
                 threads = 4,
                 width = 1280,
@@ -43,7 +52,7 @@ class MorfpixOptionsTest {
         assertTrue(avifJson.contains("\"speed\":3"))
         assertTrue(avifJson.contains("\"bit_depth\":\"10\""))
         assertTrue(avifJson.contains("\"color_model\":\"rgb\""))
-        assertTrue(avifJson.contains("\"alpha_mode\":\"premultiplied\""))
+        assertTrue(avifJson.contains("\"alpha_mode\":\"dirty\""))
         assertTrue(avifJson.contains("\"alpha_quality\":90"))
         assertTrue(avifJson.contains("\"threads\":4"))
         assertTrue(avifJson.contains("\"filter\":\"nearest\""))

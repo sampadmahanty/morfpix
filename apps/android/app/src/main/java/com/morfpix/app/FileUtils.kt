@@ -286,14 +286,8 @@ object FileUtils {
     ): Bitmap? {
         if (!file.exists() || file.length() == 0L) return null
 
-        val androidBitmap = if (format != "svg" && format != "jxl") {
-            decodeWithPlatform(file, maxDim)
-        } else {
-            null
-        }
-        if (androidBitmap != null) return androidBitmap
-
-        // Fallback via morfpix-engine in-memory PNG bytes (avoids writing temp files to disk).
+        // Decode AVIF/JXL/SVG via morfpix-engine first so devices with flaky 10-bit 4:4:4
+        // hardware AV1 decoders never display silently corrupted/blank preview bitmaps.
         if (format == "svg" || format == "jxl" || format == "avif") {
             val bound = maxDim.coerceIn(64, 1024)
             val pngBytes = runCatching {
@@ -312,6 +306,10 @@ object FileUtils {
                 }.getOrNull()
                 if (decoded != null) return decoded
             }
+        }
+
+        if (format != "svg" && format != "jxl") {
+            return decodeWithPlatform(file, maxDim)
         }
         return null
     }

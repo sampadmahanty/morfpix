@@ -4,19 +4,21 @@
     android:height="108dp"
     android:viewportWidth="108"
     android:viewportHeight="108">
+    <group android:translateX="-2" android:translateY="-2">
+    <path
+        android:strokeColor="#000000"
+        android:strokeWidth="3"
+        android:strokeLineJoin="round"
+        android:pathData="M56,66 H35 Q32,66 32,63 V37 Q32,34 35,34 H67 Q70,34 70,37 V51" />
     <path
         android:fillColor="#000000"
-        android:pathData="M34,30 h40 c2.2,0 4,1.8 4,4 v40 c0,2.2 -1.8,4 -4,4 h-40 c-2.2,0 -4,-1.8 -4,-4 v-40 c0,-2.2 1.8,-4 4,-4 z M36,36 v36 h36 v-36 z" />
+        android:pathData="M32,63 V60 L43,49 L55,61 V66 H35 Q32,66 32,63 Z" />
     <path
         android:fillColor="#000000"
-        android:pathData="M41,65 L52,51 L60,60 L66,53 L71,65 Z" />
+        android:pathData="M60,39.5 A3.5,3.5 0 1 1 60,46.5 A3.5,3.5 0 1 1 60,39.5 Z" />
     <path
         android:fillColor="#000000"
-        android:pathData="M62,45 m-4,0 a4,4 0 1,0 8,0 a4,4 0 1,0 -8,0" />
-    <path
-        android:fillColor="#000000"
-        android:pathData="M54,23 l5,6 h-3 v5 h-4 v-5 h-3 z" />
-    <path
-        android:fillColor="#000000"
-        android:pathData="M54,85 l-5,-6 h3 v-5 h4 v5 h3 z" />
+        android:fillType="evenOdd"
+        android:pathData="M67,54 A11,11 0 1 1 67,76 A11,11 0 1 1 67,54 Z M60,60 H68 V57 L74.5,61.75 L68,66.5 V63.5 H60 Z M74,66.5 H66 V63.5 L59.5,68.25 L66,73 V70 H74 Z" />
+    </group>
 </vector>

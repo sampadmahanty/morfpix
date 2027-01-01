@@ -53,9 +53,9 @@ class SettingsStore(context: Context) {
         val fmtId = prefs.getString(KEY_FORMAT, OutputFormat.WEBP.id)
         val format = OutputFormat.entries.firstOrNull { it.id == fmtId } ?: OutputFormat.WEBP
         val speedVal = prefs.getInt(KEY_AVIF_SPEED, AvifSpeedPreset.BALANCED.speed).coerceIn(1, 10)
-        val depthId = prefs.getString(KEY_AVIF_BIT_DEPTH, AvifBitDepthOption.AUTO.id)
+        val depthId = prefs.getString(KEY_AVIF_BIT_DEPTH, AvifBitDepthOption.EIGHT.id)
         val avifBitDepth = AvifBitDepthOption.entries.firstOrNull { it.id == depthId }
-            ?: AvifBitDepthOption.AUTO
+            ?: AvifBitDepthOption.EIGHT
         val colorId = prefs.getString(KEY_AVIF_COLOR_MODEL, AvifColorModelOption.YCBCR.id)
         val avifColorModel = AvifColorModelOption.entries.firstOrNull { it.id == colorId }
             ?: AvifColorModelOption.YCBCR

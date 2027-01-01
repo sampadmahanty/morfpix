@@ -50,7 +50,6 @@ enum class AvifColorModelOption(val id: String, val label: String) {
 enum class AvifAlphaModeOption(val id: String, val label: String) {
     CLEAN("clean", "Clean"),
     DIRTY("dirty", "Dirty"),
-    PREMULTIPLIED("premultiplied", "Premul"),
 }
 
 enum class JpegSubsamplingOption(val id: String, val label: String) {
@@ -157,7 +156,7 @@ data class EncodeOptions(
     val jpegSubsampling: JpegSubsamplingOption = JpegSubsamplingOption.AUTO,
     val jpegSmoothing: Int = 0,
     val avifSpeed: Int = AvifSpeedPreset.BALANCED.speed,
-    val avifBitDepth: AvifBitDepthOption = AvifBitDepthOption.AUTO,
+    val avifBitDepth: AvifBitDepthOption = AvifBitDepthOption.EIGHT,
     val avifColorModel: AvifColorModelOption = AvifColorModelOption.YCBCR,
     val avifAlphaMode: AvifAlphaModeOption = AvifAlphaModeOption.CLEAN,
     val avifAlphaQuality: Int? = null,
@@ -212,6 +211,13 @@ object MorfpixNative {
 
     fun maxDimensionFor(format: OutputFormat): Int =
         if (format == OutputFormat.WEBP) MAX_WEBP_DIMENSION else MAX_DIMENSION
+
+    /** AVIF MediaStore/Gallery support requires Android 12 (API 31+). */
+    fun isGallerySupportedOnDevice(format: OutputFormat, sdkInt: Int = android.os.Build.VERSION.SDK_INT): Boolean =
+        when (format) {
+            OutputFormat.AVIF -> sdkInt >= android.os.Build.VERSION_CODES.S
+            else -> format.gallerySupported
+        }
 
     private val loadResult: Result<Unit> = runCatching {
         System.loadLibrary("morfpix_android")

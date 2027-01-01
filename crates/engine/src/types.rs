@@ -82,7 +82,9 @@ impl From<image::ImageFormat> for ImageFormat {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum AvifBitDepth {
+    #[serde(rename = "8", alias = "eight")]
     Eight,
+    #[serde(rename = "10", alias = "ten")]
     Ten,
     Auto,
 }
@@ -365,6 +367,29 @@ mod tests {
         assert_eq!(options.quality, 90);
         assert_eq!(options.avif.speed, 4);
         assert_eq!(options.avif.bit_depth, AvifBitDepth::Auto);
+    }
+
+    #[test]
+    fn deserializes_avif_bit_depth_numeric_and_word_variants() {
+        let b8: ConversionOptions =
+            serde_json::from_str(r#"{"avif":{"bit_depth":"8"}}"#).unwrap();
+        assert_eq!(b8.avif.bit_depth, AvifBitDepth::Eight);
+
+        let b8_word: ConversionOptions =
+            serde_json::from_str(r#"{"avif":{"bit_depth":"eight"}}"#).unwrap();
+        assert_eq!(b8_word.avif.bit_depth, AvifBitDepth::Eight);
+
+        let b10: ConversionOptions =
+            serde_json::from_str(r#"{"avif":{"bit_depth":"10"}}"#).unwrap();
+        assert_eq!(b10.avif.bit_depth, AvifBitDepth::Ten);
+
+        let b10_word: ConversionOptions =
+            serde_json::from_str(r#"{"avif":{"bit_depth":"ten"}}"#).unwrap();
+        assert_eq!(b10_word.avif.bit_depth, AvifBitDepth::Ten);
+
+        let auto: ConversionOptions =
+            serde_json::from_str(r#"{"avif":{"bit_depth":"auto"}}"#).unwrap();
+        assert_eq!(auto.avif.bit_depth, AvifBitDepth::Auto);
     }
 
     #[test]

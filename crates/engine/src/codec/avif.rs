@@ -39,7 +39,10 @@ pub(super) fn encode(
         .with_alpha_color_mode(match options.alpha_mode {
             AvifAlphaMode::Clean => AlphaColorMode::UnassociatedClean,
             AvifAlphaMode::Dirty => AlphaColorMode::UnassociatedDirty,
-            AvifAlphaMode::Premultiplied => AlphaColorMode::Premultiplied,
+            // ravif 0.13.0's AlphaColorMode::Premultiplied zeroes opaque pixels (a == 255)
+            // and divides instead of multiplying semitransparent pixels. Use UnassociatedClean
+            // to preserve pixel integrity until upstream fixes convert_alpha_8bit.
+            AvifAlphaMode::Premultiplied => AlphaColorMode::UnassociatedClean,
         });
 
     let encoded = if img.color().has_alpha() {

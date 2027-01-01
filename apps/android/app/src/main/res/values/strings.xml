@@ -1,7 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <string name="app_name">morfpix</string>
-    <string name="app_tagline">Offline • v%1$s</string>
 
     <!-- Actions -->
     <string name="action_pick_photo">Pick Photo</string>
@@ -54,9 +53,8 @@
 
     <!-- Empty state -->
     <string name="empty_title">Pick or share an image</string>
-    <string name="empty_subtitle">JPEG · PNG · WebP · AVIF · JXL · GIF · BMP · SVG\n100% on-device — nothing leaves your phone.</string>
-    <string name="empty_tap_hint">Tap anywhere to open Gallery</string>
-    <string name="privacy_badge">EXIF/GPS stripped • sRGB</string>
+    <string name="empty_subtitle">JPEG, PNG, WebP, AVIF, JXL, GIF, BMP, SVG</string>
+    <string name="privacy_badge">EXIF stripped · sRGB</string>
     <string name="clipboard_empty">No image found in clipboard</string>
 
     <!-- Sections -->
@@ -190,26 +188,35 @@
     <string name="settings_appearance">Appearance</string>
     <string name="settings_theme_label">Theme</string>
     <string name="settings_dynamic_color_title">Dynamic color</string>
-    <string name="settings_dynamic_color_sub">Match wallpaper palette on Android 12+</string>
-    <string name="settings_workflow">Workflow &amp; ergonomics</string>
+    <string name="settings_dynamic_color_sub">Use wallpaper colors</string>
+    <string name="settings_workflow">Workflow</string>
     <string name="settings_haptics_title">Haptic feedback</string>
-    <string name="settings_haptics_sub">Tactile ticks on presets, sliders, and compare detent</string>
+    <string name="settings_haptics_sub">Tactile feedback for controls and compare slider</string>
     <string name="settings_auto_convert_title">Auto-convert on import</string>
     <string name="settings_auto_convert_sub">Start converting right after picking or sharing</string>
-    <string name="settings_pro_default_title">Expand Pro codec options</string>
-    <string name="settings_pro_default_sub">Keep advanced codec sliders open in Tune</string>
-    <string name="settings_output">Output &amp; naming</string>
-    <string name="settings_save_dest_title">Default save destination</string>
-    <string name="settings_save_dest_gallery">Pictures/morfpix (Gallery)</string>
-    <string name="settings_save_dest_custom">Custom folder selected</string>
+    <string name="settings_pro_default_title">Advanced codec options</string>
+    <string name="settings_pro_default_sub">Keep extra codec controls expanded in Tune</string>
+    <string name="settings_output">Output</string>
+    <string name="settings_save_dest_title">Save location</string>
+    <string name="settings_save_dest_gallery">Pictures/morfpix</string>
+    <string name="settings_save_dest_custom">Custom folder</string>
+    <string name="settings_choose_action">Choose</string>
     <string name="settings_filename_template_label">Filename template</string>
-    <string name="settings_filename_template_helper">Tokens: {name} {format} {w} {h} {q}\nExample: %1$s</string>
+    <string name="settings_filename_example">Example: %1$s</string>
+    <string name="settings_filename_reset">Reset template</string>
     <string name="settings_performance">Performance</string>
-    <string name="settings_threads_label">Encoder threads (AVIF / JXL)</string>
-    <string name="settings_threads_helper">Lower saves battery &amp; heat; higher finishes faster</string>
-    <string name="settings_storage">Cache &amp; engine</string>
-    <string name="settings_cache_usage">Cache usage: %1$s</string>
-    <string name="settings_engine_version">morfpix engine v%1$s • 100%% offline</string>
+    <string name="settings_threads_label">Encoder threads</string>
+    <string name="settings_threads_sub">Used for AVIF and JXL</string>
+    <string name="settings_threads_helper">Lower saves battery; higher is faster</string>
+    <string name="settings_storage">Storage</string>
+    <string name="settings_cache_title">Cache</string>
+    <string name="settings_cache_sub">Temporary files · %1$s</string>
+    <string name="settings_clear_action">Clear</string>
+    <string name="settings_about">About</string>
+    <string name="settings_app_version_label">App version</string>
+    <string name="settings_engine_version_label">Image engine</string>
+    <string name="settings_processing_label">Privacy</string>
+    <string name="settings_processing_value">On-device · EXIF stripped</string>
 
     <!-- Batch -->
     <string name="batch_title">Batch queue (%1$d)</string>

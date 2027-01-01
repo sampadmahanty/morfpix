@@ -2,7 +2,7 @@
 
 # morfpix
 
-A small command-line image compression and format conversion tool written in Rust.
+A fast, on-device image compression and format conversion engine written in Rust, with a CLI and Android app.
 
 **Repository:** [https://github.com/sampadmahanty/morfpix](https://github.com/sampadmahanty/morfpix)
 
@@ -13,7 +13,7 @@ A small command-line image compression and format conversion tool written in Rus
 - Compress and convert images between JPEG, PNG, WebP, GIF, BMP, AVIF, and JPEG XL (JXL).
 - Rasterize SVG and SVGZ inputs to any supported raster format (defaults to PNG when `--format` is omitted).
 - Process a single file or a directory of images (batch mode).
-- Modular design with core image processing logic isolated in `crates/engine`.
+- Modular design with core image processing isolated in `crates/engine`, CLI in `crates/cli`, Rust JNI bridge in `crates/android-ffi`, and Android app in `apps/android`.
 
 ## Installation
 
@@ -120,10 +120,9 @@ When `--format` is omitted, the input format is kept. When `--output` is omitted
 ### Codecs
 
 - JPEG uses MozJPEG, PNG uses `image-rs` (with optional oxiPNG optimization and Adam7 interlacing), and WebP uses libwebp.
-- AVIF encoding uses `ravif` (rav1e-based); AVIF decoding uses `oxideav-avif`.
+- AVIF encoding uses `ravif` (rav1e-based) with `asm` enabled (ARM64 NEON kernels on `aarch64`; `nasm-rs` on `x86_64`); AVIF decoding uses `oxideav-avif`.
 - JXL uses `zune-jpegxl` for lossless encoding and `jxl-oxide` for decoding.
 - SVG input rasterization uses `resvg` (pure Rust, with `tiny-skia` and `usvg`).
-- The AVIF, JXL, and SVG backends are pure Rust and do not require CMake, NASM, or Meson.
 
 ### Examples
 
@@ -163,6 +162,35 @@ morfpix photo.png --width 640 --filter triangle -f webp -q 85
 
 # Compress every image in a directory into another directory
 morfpix ./images -f webp -q 82 -o ./compressed
+```
+
+## Android App (`apps/android`)
+
+The Android app (`com.sampadmahanty.morfpix`, `1.0.0-beta.1`) wraps `crates/engine` via `crates/android-ffi` (JNI) with a Jetpack Compose / Material 3 Expressive UI.
+
+- Single-image and batch conversion across JPEG, PNG, WebP, AVIF, JXL, GIF, and BMP (with SVG/SVGZ input support).
+- Split before/after comparison slider, pinch-to-zoom preview, custom presets, filename templates, and configurable encoder threads.
+- Grouped Material 3 Settings supporting System / Light / Dark / AMOLED themes, dynamic color (Android 12+), haptics, auto-convert on import, and custom save folders.
+- ARM64 (`arm64-v8a`) native library built with `ravif/asm` (NEON SIMD) and 16 KB ELF page alignment.
+
+### Build Android Native Library & APK
+
+Requires Android NDK (`28.2.13676358` or compatible) and the `aarch64-linux-android` Rust target:
+
+```bash
+rustup target add aarch64-linux-android
+
+NDK_BIN="$ANDROID_HOME/ndk/28.2.13676358/toolchains/llvm/prebuilt/darwin-x86_64/bin"
+CC_aarch64_linux_android="$NDK_BIN/aarch64-linux-android26-clang" \
+AR_aarch64_linux_android="$NDK_BIN/llvm-ar" \
+CARGO_TARGET_AARCH64_LINUX_ANDROID_LINKER="$NDK_BIN/aarch64-linux-android26-clang" \
+CARGO_TARGET_AARCH64_LINUX_ANDROID_RUSTFLAGS="-C link-arg=-Wl,-z,max-page-size=16384" \
+cargo build -p morfpix-android --release --target aarch64-linux-android
+
+cp target/aarch64-linux-android/release/libmorfpix_android.so \
+   apps/android/app/src/main/jniLibs/arm64-v8a/libmorfpix_android.so
+
+gradle -p apps/android :app:assemblePerf
 ```
 
 ## Testing

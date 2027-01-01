@@ -430,6 +430,44 @@ mod tests {
     }
 
     #[test]
+    fn avif_premultiplied_alpha_preserves_opaque_pixels() {
+        let mut img = RgbaImage::new(64, 64);
+        for (x, _y, pixel) in img.enumerate_pixels_mut() {
+            *pixel = if x < 32 {
+                Rgba([0, 200, 150, 255])
+            } else {
+                Rgba([200, 50, 50, 128])
+            };
+        }
+        let mut input = Vec::new();
+        image::codecs::png::PngEncoder::new(&mut input)
+            .write_image(img.as_raw(), 64, 64, image::ExtendedColorType::Rgba8)
+            .unwrap();
+
+        let options = ConversionOptions {
+            format: Some(ImageFormat::Avif),
+            quality: 90,
+            avif: AvifOptions {
+                speed: 8,
+                bit_depth: AvifBitDepth::Eight,
+                alpha_mode: AvifAlphaMode::Premultiplied,
+                threads: 1,
+                ..Default::default()
+            },
+            ..Default::default()
+        };
+
+        let (output, _) = convert(&input, &options).unwrap();
+        let decoded = oxideav_avif::decode(&output).unwrap().try_to_rgba8().unwrap();
+        let opaque_idx = (32 * 64 + 8) * 4;
+        let semi_idx = (32 * 64 + 48) * 4;
+        assert_eq!(decoded[opaque_idx + 3], 255, "opaque alpha must not be zeroed");
+        assert!(decoded[opaque_idx + 1] > 180, "opaque green corrupted: {}", decoded[opaque_idx + 1]);
+        assert!(decoded[semi_idx].abs_diff(200) <= 15, "semi red corrupted: {}", decoded[semi_idx]);
+        assert!(decoded[semi_idx + 3].abs_diff(128) <= 8, "semi alpha corrupted: {}", decoded[semi_idx + 3]);
+    }
+
+    #[test]
     fn avif_output_keeps_srgb_metadata_after_p3_conversion() {
         let jpeg = create_icc_jpeg(8, 8, [94, 148, 211], DISPLAY_P3_ICC);
         let options = ConversionOptions {

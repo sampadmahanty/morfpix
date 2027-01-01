@@ -41,6 +41,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -363,7 +364,9 @@ fun ControlDeck(
                 !(options.format == OutputFormat.WEBP && options.webpLossless)
 
             if (qualityActive) {
-                var dragQuality by remember(options.quality) { mutableIntStateOf(options.quality.coerceIn(1, 100)) }
+                var dragQuality by remember { mutableIntStateOf(options.quality.coerceIn(1, 100)) }
+                val latestOnQualityPreview by rememberUpdatedState(onQualityPreview)
+                val latestOnQualityCommit by rememberUpdatedState(onQualityCommit)
                 val sliderState = rememberSliderState(
                     value = options.quality.toFloat(),
                     steps = 0,
@@ -447,8 +450,8 @@ fun ControlDeck(
                                 if (hapticsEnabled) {
                                     haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                                 }
-                                onQualityPreview(dragQuality)
-                                onQualityCommit()
+                                latestOnQualityPreview(dragQuality)
+                                latestOnQualityCommit()
                             },
                             modifier = Modifier
                                 .weight(1f)
