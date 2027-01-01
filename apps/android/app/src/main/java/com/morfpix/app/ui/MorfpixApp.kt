@@ -5,7 +5,10 @@ import android.app.Activity
 import android.content.ActivityNotFoundException
 import android.content.Context
 import android.content.Intent
+import android.content.pm.PackageManager
 import android.net.Uri
+import android.os.Build
+import androidx.core.content.ContextCompat
 import androidx.activity.compose.PredictiveBackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.PickVisualMediaRequest
@@ -154,6 +157,24 @@ fun MorfpixApp(vm: MorfpixViewModel) {
             if (state.isBatchMode) vm.saveBatchAll() else vm.savePrimary()
         } else {
             vm.reportLegacyStoragePermissionDenied()
+        }
+    }
+
+    val notificationPermissionLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.RequestPermission(),
+    ) { _ ->
+        // Proceed with background batch conversion regardless of notification choice.
+        vm.convertBatch()
+    }
+
+    val startBatchConversion: () -> Unit = {
+        val needsPostNotif = Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
+            ContextCompat.checkSelfPermission(context, Manifest.permission.POST_NOTIFICATIONS) !=
+            PackageManager.PERMISSION_GRANTED
+        if (needsPostNotif) {
+            notificationPermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
+        } else {
+            vm.convertBatch()
         }
     }
 
@@ -431,7 +452,7 @@ fun MorfpixApp(vm: MorfpixViewModel) {
                                         state = state,
                                         onChange = if (state.isBatchMode) openMultiPhotoPicker else openPhotoPicker,
                                         onTune = vm::openOptionsSheet,
-                                        onConvert = { if (state.isBatchMode) vm.convertBatch() else vm.convert() },
+                                        onConvert = { if (state.isBatchMode) startBatchConversion() else vm.convert() },
                                         onConvertAndShare = { vm.convert(shareWhenDone = true) },
                                         onCancel = vm::cancelActive,
                                         onSavePrimary = {
@@ -499,7 +520,7 @@ fun MorfpixApp(vm: MorfpixViewModel) {
                                     state = state,
                                     onChange = if (state.isBatchMode) openMultiPhotoPicker else openPhotoPicker,
                                     onTune = vm::openOptionsSheet,
-                                    onConvert = { if (state.isBatchMode) vm.convertBatch() else vm.convert() },
+                                    onConvert = { if (state.isBatchMode) startBatchConversion() else vm.convert() },
                                     onConvertAndShare = { vm.convert(shareWhenDone = true) },
                                     onCancel = vm::cancelActive,
                                     onSavePrimary = {
@@ -528,7 +549,7 @@ fun MorfpixApp(vm: MorfpixViewModel) {
             state = state,
             input = state.input,
             vm = vm,
-            onConvert = { if (state.isBatchMode) vm.convertBatch() else vm.convert() },
+            onConvert = { if (state.isBatchMode) startBatchConversion() else vm.convert() },
             onDismiss = vm::dismissOptionsSheet,
         )
     }

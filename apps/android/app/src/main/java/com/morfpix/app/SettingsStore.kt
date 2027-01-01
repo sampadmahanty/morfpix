@@ -26,6 +26,7 @@ data class AppPreferences(
     val dynamicColor: Boolean = true,
     val hapticsEnabled: Boolean = true,
     val autoConvertOnImport: Boolean = false,
+    val autoSaveBatch: Boolean = false,
     val showProByDefault: Boolean = false,
     val defaultSaveTreeUri: String? = null,
     val filenameTemplate: String = DEFAULT_FILENAME_TEMPLATE,
@@ -117,6 +118,7 @@ class SettingsStore(context: Context) {
             dynamicColor = prefs.getBoolean(KEY_DYNAMIC_COLOR, true),
             hapticsEnabled = prefs.getBoolean(KEY_HAPTICS, true),
             autoConvertOnImport = prefs.getBoolean(KEY_AUTO_CONVERT, false),
+            autoSaveBatch = prefs.getBoolean(KEY_AUTO_SAVE_BATCH, false),
             showProByDefault = prefs.getBoolean(KEY_SHOW_PRO, false),
             defaultSaveTreeUri = prefs.getString(KEY_SAVE_TREE_URI, null)?.takeIf { it.isNotBlank() },
             filenameTemplate = prefs.getString(
@@ -166,6 +168,7 @@ class SettingsStore(context: Context) {
             .putBoolean(KEY_DYNAMIC_COLOR, appPrefs.dynamicColor)
             .putBoolean(KEY_HAPTICS, appPrefs.hapticsEnabled)
             .putBoolean(KEY_AUTO_CONVERT, appPrefs.autoConvertOnImport)
+            .putBoolean(KEY_AUTO_SAVE_BATCH, appPrefs.autoSaveBatch)
             .putBoolean(KEY_SHOW_PRO, appPrefs.showProByDefault)
             .putString(KEY_SAVE_TREE_URI, appPrefs.defaultSaveTreeUri.orEmpty())
             .putString(
@@ -319,6 +322,7 @@ class SettingsStore(context: Context) {
         const val KEY_DYNAMIC_COLOR = "pref_dynamic_color"
         const val KEY_HAPTICS = "pref_haptics"
         const val KEY_AUTO_CONVERT = "pref_auto_convert"
+        const val KEY_AUTO_SAVE_BATCH = "pref_auto_save_batch"
         const val KEY_SHOW_PRO = "pref_show_pro"
         const val KEY_SAVE_TREE_URI = "pref_save_tree_uri"
         const val KEY_FILENAME_TEMPLATE = "pref_filename_template"

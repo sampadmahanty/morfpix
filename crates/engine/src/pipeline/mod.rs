@@ -9,8 +9,9 @@ pub use decode::{
 pub use detect::detect_format;
 
 use crate::codec::encode_image_with_options;
-use crate::types::{ConversionOptions, ConversionResult, ImageFormat};
-use image::{GenericImageView, ImageDecoder, ImageReader};
+use crate::types::{ConversionOptions, ConversionResult, ImageFormat, ResizeFilter};
+use fast_image_resize as fir;
+use image::{ColorType, DynamicImage, GenericImageView, ImageDecoder, ImageReader};
 use jxl_oxide::integration::JxlDecoder;
 use std::io::Cursor;
 use std::path::Path;
@@ -166,6 +167,66 @@ pub fn is_animated(data: &[u8], format: ImageFormat) -> bool {
         }
         _ => false,
     }
+}
+
+/// Resizes an image using SIMD-accelerated `fast_image_resize` kernels (NEON on ARM64,
+/// AVX2/SSE4.1 on x86_64), falling back to `image-rs` for unsupported pixel formats.
+pub fn resize_image(
+    img: DynamicImage,
+    target_w: u32,
+    target_h: u32,
+    filter: ResizeFilter,
+) -> DynamicImage {
+    let (orig_w, orig_h) = img.dimensions();
+    if orig_w == target_w && orig_h == target_h {
+        return img;
+    }
+
+    let alg = match filter {
+        ResizeFilter::Lanczos3 => fir::ResizeAlg::Convolution(fir::FilterType::Lanczos3),
+        ResizeFilter::CatmullRom => fir::ResizeAlg::Convolution(fir::FilterType::CatmullRom),
+        ResizeFilter::Triangle => fir::ResizeAlg::Convolution(fir::FilterType::Bilinear),
+        ResizeFilter::Gaussian => fir::ResizeAlg::Convolution(fir::FilterType::Gaussian),
+        ResizeFilter::Nearest => fir::ResizeAlg::Nearest,
+    };
+
+    let dst_opt = match img.color() {
+        ColorType::L8 => Some(DynamicImage::ImageLuma8(image::GrayImage::new(
+            target_w, target_h,
+        ))),
+        ColorType::La8 => Some(DynamicImage::ImageLumaA8(image::GrayAlphaImage::new(
+            target_w, target_h,
+        ))),
+        ColorType::Rgb8 => Some(DynamicImage::ImageRgb8(image::RgbImage::new(
+            target_w, target_h,
+        ))),
+        ColorType::Rgba8 => Some(DynamicImage::ImageRgba8(image::RgbaImage::new(
+            target_w, target_h,
+        ))),
+        ColorType::L16 => Some(DynamicImage::ImageLuma16(image::ImageBuffer::new(
+            target_w, target_h,
+        ))),
+        ColorType::La16 => Some(DynamicImage::ImageLumaA16(image::ImageBuffer::new(
+            target_w, target_h,
+        ))),
+        ColorType::Rgb16 => Some(DynamicImage::ImageRgb16(image::ImageBuffer::new(
+            target_w, target_h,
+        ))),
+        ColorType::Rgba16 => Some(DynamicImage::ImageRgba16(image::ImageBuffer::new(
+            target_w, target_h,
+        ))),
+        _ => None,
+    };
+
+    if let Some(mut dst) = dst_opt {
+        let mut resizer = fir::Resizer::new();
+        let options = fir::ResizeOptions::new().resize_alg(alg);
+        if resizer.resize(&img, &mut dst, &options).is_ok() {
+            return dst;
+        }
+    }
+
+    img.resize_exact(target_w, target_h, filter.to_filter_type())
 }
 
 pub fn calculate_resize_dimensions(
@@ -347,8 +408,7 @@ pub fn convert_with_base_dir(
                 calculate_resize_dimensions(orig_w, orig_h, resize_opts.width, resize_opts.height)?;
 
             if target_w != orig_w || target_h != orig_h {
-                decoded =
-                    decoded.resize_exact(target_w, target_h, resize_opts.filter.to_filter_type());
+                decoded = resize_image(decoded, target_w, target_h, resize_opts.filter);
             }
         }
         decoded

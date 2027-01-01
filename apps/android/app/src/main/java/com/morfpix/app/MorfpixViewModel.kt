@@ -8,6 +8,12 @@ import androidx.annotation.StringRes
 import androidx.core.content.FileProvider
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
+import androidx.work.ExistingWorkPolicy
+import androidx.work.OneTimeWorkRequestBuilder
+import androidx.work.OutOfQuotaPolicy
+import androidx.work.WorkInfo
+import androidx.work.WorkManager
+import androidx.work.workDataOf
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -161,6 +167,8 @@ class MorfpixViewModel(application: Application) : AndroidViewModel(application)
     private val inputsDir: File = FileUtils.cacheSubdir(application, "inputs")
     private val previewsDir: File = FileUtils.cacheSubdir(application, "previews")
     private val convertedDir: File = FileUtils.cacheSubdir(application, "converted")
+    private val workManager: WorkManager = WorkManager.getInstance(application)
+    private var activeBatchManifestFile: File? = null
 
     /**
      * Bounded native executor so heavy AVIF/JXL encodes never starve `Dispatchers.Default`
@@ -199,11 +207,19 @@ class MorfpixViewModel(application: Application) : AndroidViewModel(application)
                 }
             }
             refreshCacheUsage()
+            observeBatchWork()
             withContext(Dispatchers.IO) {
-                val keep = currentKeepPaths()
-                FileUtils.pruneCacheDir(inputsDir, keepPaths = keep)
-                FileUtils.pruneCacheDir(previewsDir, keepPaths = keep)
-                FileUtils.pruneCacheDir(convertedDir, keepPaths = keep)
+                val activeWork = runCatching {
+                    workManager.getWorkInfosForUniqueWork(BatchConversionWorker.UNIQUE_WORK_NAME).get()
+                }.getOrDefault(emptyList())
+                    .any { it.state == WorkInfo.State.ENQUEUED || it.state == WorkInfo.State.RUNNING }
+                if (!activeWork) {
+                    val keep = currentKeepPaths()
+                    FileUtils.pruneCacheDir(inputsDir, keepPaths = keep)
+                    FileUtils.pruneCacheDir(previewsDir, keepPaths = keep)
+                    FileUtils.pruneCacheDir(convertedDir, keepPaths = keep)
+                    FileUtils.pruneCacheDir(FileUtils.cacheSubdir(getApplication(), "batch_jobs"), keepPaths = emptySet())
+                }
             }
             refreshCacheUsage()
         }
@@ -523,6 +539,123 @@ class MorfpixViewModel(application: Application) : AndroidViewModel(application)
         }
     }
 
+    private fun observeBatchWork() {
+        viewModelScope.launch {
+            workManager.getWorkInfosForUniqueWorkFlow(BatchConversionWorker.UNIQUE_WORK_NAME)
+                .collect { infos ->
+                    val info = infos.firstOrNull() ?: return@collect
+                    val manifestPath = info.outputData.getString(BatchConversionWorker.KEY_MANIFEST_PATH)
+                        ?: info.progress.getString(BatchConversionWorker.KEY_MANIFEST_PATH)
+                        ?: activeBatchManifestFile?.absolutePath
+                    val manifest = if (manifestPath != null) {
+                        withContext(Dispatchers.IO) { BatchJobManifest.readOrNull(File(manifestPath)) }
+                    } else {
+                        null
+                    }
+                    if (manifest != null) {
+                        syncBatchManifestToState(manifest, info)
+                    } else if (info.state == WorkInfo.State.FAILED) {
+                        val err = info.outputData.getString(BatchConversionWorker.KEY_ERROR)
+                            ?: str(R.string.error_conversion_failed)
+                        tickerJob?.cancel()
+                        tickerJob = null
+                        _state.update {
+                            it.copy(isConverting = false, elapsedSeconds = 0, errorMessage = err)
+                        }
+                    } else if (info.state == WorkInfo.State.CANCELLED) {
+                        tickerJob?.cancel()
+                        tickerJob = null
+                        _state.update {
+                            it.copy(
+                                isConverting = false,
+                                elapsedSeconds = 0,
+                                batchItems = it.batchItems.map { item ->
+                                    if (item.status == BatchItemStatus.WORKING) {
+                                        item.copy(status = BatchItemStatus.PENDING)
+                                    } else {
+                                        item
+                                    }
+                                },
+                            )
+                        }
+                    }
+                }
+        }
+    }
+
+    private suspend fun syncBatchManifestToState(manifest: BatchJobManifest, info: WorkInfo) {
+        val currentItems = _state.value.batchItems
+        if (currentItems.isEmpty()) return
+
+        val byId = manifest.items.associateBy { it.id }
+        val updatedItems = withContext(Dispatchers.IO) {
+            currentItems.map { existing ->
+                val jobItem = byId[existing.id] ?: return@map existing
+                val output = when {
+                    jobItem.status == BatchItemStatus.DONE && jobItem.outputPath != null && jobItem.metaJson != null -> {
+                        val outFile = File(jobItem.outputPath)
+                        if (existing.output?.file?.absolutePath == outFile.absolutePath) {
+                            existing.output
+                        } else if (outFile.exists()) {
+                            runCatching {
+                                val meta = ConversionMeta.fromJson(jobItem.metaJson)
+                                val fmt = OutputFormat.entries.firstOrNull { it.id == jobItem.outputFormatId }
+                                    ?: OutputFormat.WEBP
+                                val preview = FileUtils.decodeThumbnail(
+                                    file = outFile,
+                                    format = jobItem.outputFormatId,
+                                    maxDim = 320,
+                                    previewCacheDir = previewsDir,
+                                )
+                                ConversionOutput(
+                                    file = outFile,
+                                    meta = meta,
+                                    outputName = jobItem.outputName,
+                                    mimeType = jobItem.mimeType,
+                                    gallerySupported = MorfpixNative.isGallerySupportedOnDevice(fmt),
+                                    preview = preview,
+                                    isStale = false,
+                                    isSaved = jobItem.isSaved,
+                                )
+                            }.getOrNull()
+                        } else {
+                            existing.output
+                        }
+                    }
+                    else -> existing.output
+                }
+                existing.copy(
+                    status = if (info.state == WorkInfo.State.CANCELLED && jobItem.status == BatchItemStatus.WORKING) {
+                        BatchItemStatus.PENDING
+                    } else {
+                        jobItem.status
+                    },
+                    output = output,
+                    error = jobItem.error,
+                )
+            }
+        }
+
+        val currentIdx = info.progress.getInt(
+            BatchConversionWorker.KEY_CURRENT_INDEX,
+            manifest.items.count { it.status == BatchItemStatus.DONE || it.status == BatchItemStatus.ERROR },
+        )
+        val running = info.state == WorkInfo.State.ENQUEUED || info.state == WorkInfo.State.RUNNING
+        if (!running) {
+            tickerJob?.cancel()
+            tickerJob = null
+            refreshCacheUsage()
+        }
+        _state.update { s ->
+            s.copy(
+                isConverting = running,
+                elapsedSeconds = if (running) s.elapsedSeconds else 0,
+                batchCurrentIndex = currentIdx.coerceIn(0, manifest.items.size),
+                batchItems = updatedItems,
+            )
+        }
+    }
+
     fun convertBatch() {
         val current = _state.value
         if (current.batchItems.isEmpty() || !MorfpixNative.isLoaded) return
@@ -531,21 +664,67 @@ class MorfpixViewModel(application: Application) : AndroidViewModel(application)
             return
         }
 
-        val gen = cancelActiveAndBumpGen()
+        cancelActiveAndBumpGen()
         val optionsSnapshot = current.options
         val template = current.appPrefs.filenameTemplate
         persistOptions(optionsSnapshot, current.activePreset)
 
-        _state.update {
-            it.copy(
+        val batchId = UUID.randomUUID().toString()
+        val app = getApplication<Application>()
+        val manifestFile = BatchJobManifest.manifestFile(app, batchId)
+        activeBatchManifestFile = manifestFile
+
+        val jobItems = current.batchItems.map { item ->
+            val itemOptions = if (item.input.animated) {
+                optionsSnapshot.copy(width = null, height = null)
+            } else {
+                optionsSnapshot
+            }
+            val optsJson = MorfpixNative.buildOptionsJson(
+                options = itemOptions,
+                isSvg = item.input.format == "svg",
+            )
+            val outName = FileUtils.buildOutputFileNameWithTemplate(
+                inputName = item.input.name,
+                inputFormat = item.input.format,
+                outputFormat = itemOptions.format,
+                template = template,
+                width = itemOptions.width,
+                height = itemOptions.height,
+                quality = itemOptions.quality,
+            )
+            BatchJobItem(
+                id = item.id,
+                inputName = item.input.name,
+                inputPath = item.input.file.absolutePath,
+                inputFormat = item.input.format,
+                outputFormatId = itemOptions.format.id,
+                mimeType = itemOptions.format.mimeType,
+                outputName = outName,
+                optionsJson = optsJson,
+                status = BatchItemStatus.PENDING,
+            )
+        }
+        // Pass auto-save preference & destination folder to the background worker.
+        val manifest = BatchJobManifest(
+            batchId = batchId,
+            items = jobItems,
+            autoSave = current.appPrefs.autoSaveBatch,
+            saveTreeUri = current.appPrefs.defaultSaveTreeUri,
+        )
+
+        _state.update { s ->
+            s.copy(
                 isConverting = true,
                 elapsedSeconds = 0,
                 batchCurrentIndex = 0,
                 errorMessage = null,
                 showOptionsSheet = false,
+                batchItems = s.batchItems.map { it.copy(status = BatchItemStatus.PENDING, error = null) },
             )
         }
 
+        val gen = generation.get()
         tickerJob = viewModelScope.launch {
             while (isActive) {
                 delay(1000L)
@@ -555,76 +734,22 @@ class MorfpixViewModel(application: Application) : AndroidViewModel(application)
             }
         }
 
-        activeJob = viewModelScope.launch {
-            try {
-                val items = current.batchItems
-                items.forEachIndexed { idx, item ->
-                    if (generation.get() != gen) return@launch
-                    _state.update { s ->
-                        s.copy(
-                            batchCurrentIndex = idx + 1,
-                            batchItems = s.batchItems.map {
-                                if (it.id == item.id) it.copy(status = BatchItemStatus.WORKING, error = null) else it
-                            },
-                        )
-                    }
-                    val itemOptions = if (item.input.animated) {
-                        optionsSnapshot.copy(width = null, height = null)
-                    } else {
-                        optionsSnapshot
-                    }
-                    val jobId = activeJobId.incrementAndGet()
-                    val result = runCatching {
-                        executeConversion(
-                            jobId = jobId,
-                            input = item.input,
-                            options = itemOptions,
-                            template = template,
-                            thumbMaxDim = 320,
-                        )
-                    }
-                    if (generation.get() != gen) {
-                        result.getOrNull()?.file?.let(::deleteOutputFileAndParent)
-                        return@launch
-                    }
-                    result.onSuccess { out ->
-                        _state.update { s ->
-                            s.copy(
-                                batchItems = s.batchItems.map {
-                                    if (it.id == item.id) {
-                                        it.output?.file?.let(::deleteOutputFileAndParent)
-                                        it.copy(output = out, status = BatchItemStatus.DONE, error = null)
-                                    } else {
-                                        it
-                                    }
-                                },
-                            )
-                        }
-                    }.onFailure { err ->
-                        _state.update { s ->
-                            s.copy(
-                                batchItems = s.batchItems.map {
-                                    if (it.id == item.id) {
-                                        it.copy(
-                                            status = BatchItemStatus.ERROR,
-                                            error = err.message ?: str(R.string.error_conversion_failed),
-                                        )
-                                    } else {
-                                        it
-                                    }
-                                },
-                            )
-                        }
-                    }
-                }
-            } finally {
-                tickerJob?.cancel()
-                tickerJob = null
-                if (generation.get() == gen) {
-                    _state.update { it.copy(isConverting = false, elapsedSeconds = 0) }
-                }
-                refreshCacheUsage()
-            }
+        viewModelScope.launch(Dispatchers.IO) {
+            BatchJobManifest.writeAtomic(manifestFile, manifest)
+            val request = OneTimeWorkRequestBuilder<BatchConversionWorker>()
+                .setInputData(
+                    workDataOf(
+                        BatchConversionWorker.KEY_MANIFEST_PATH to manifestFile.absolutePath,
+                        BatchConversionWorker.KEY_BATCH_ID to batchId,
+                    ),
+                )
+                .setExpedited(OutOfQuotaPolicy.RUN_AS_NON_EXPEDITED_WORK_REQUEST)
+                .build()
+            workManager.enqueueUniqueWork(
+                BatchConversionWorker.UNIQUE_WORK_NAME,
+                ExistingWorkPolicy.REPLACE,
+                request,
+            )
         }
     }
 
@@ -1362,6 +1487,7 @@ class MorfpixViewModel(application: Application) : AndroidViewModel(application)
 
     fun cancelActive() {
         cancelActiveAndBumpGen()
+        workManager.cancelUniqueWork(BatchConversionWorker.UNIQUE_WORK_NAME)
         _state.update {
             it.copy(
                 isLoading = false,
@@ -1382,8 +1508,12 @@ class MorfpixViewModel(application: Application) : AndroidViewModel(application)
         val current = _state.value
         cancelActiveAndBumpGen()
         if (current.isBatchMode) {
+            workManager.cancelUniqueWork(BatchConversionWorker.UNIQUE_WORK_NAME)
+            val manifestToDelete = activeBatchManifestFile
+            activeBatchManifestFile = null
             val toDelete = current.batchItems.toList()
             viewModelScope.launch(Dispatchers.IO) {
+                manifestToDelete?.let { runCatching { it.delete() } }
                 toDelete.forEach { item ->
                     runCatching { item.input.file.delete() }
                     item.output?.file?.let(::deleteOutputFileAndParent)

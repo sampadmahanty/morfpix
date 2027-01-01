@@ -1,7 +1,7 @@
 use morfpix_engine::{
     calculate_resize_dimensions, convert_with_base_dir, decode_image_with_format, detect_format,
-    encode_image, encode_image_with_options, is_animated, read_image_dimensions,
-    ConversionOptions, ConversionResult, ImageFormat,
+    encode_image, encode_image_with_options, is_animated, read_image_dimensions, resize_image,
+    ConversionOptions, ConversionResult, ImageFormat, ResizeFilter,
 };
 use serde_json::json;
 use std::collections::HashMap;
@@ -229,7 +229,14 @@ pub fn render_preview_bytes(input_path: &str, max_dim: u32) -> Result<Vec<u8>, S
     let bound = max_dim.clamp(64, 1024);
     let img = decode_image_with_format(&bytes, format)?;
     let thumb = if img.width() > bound || img.height() > bound {
-        img.thumbnail(bound, bound)
+        let (target_w, target_h) = calculate_resize_dimensions(
+            img.width(),
+            img.height(),
+            Some(bound),
+            Some(bound),
+        )
+        .unwrap_or((img.width().min(bound), img.height().min(bound)));
+        resize_image(img, target_w, target_h, ResizeFilter::Triangle)
     } else {
         img
     };
@@ -289,7 +296,7 @@ fn convert_bytes_with_cancel(
         let (target_w, target_h) =
             calculate_resize_dimensions(orig_w, orig_h, resize_opts.width, resize_opts.height)?;
         if target_w != orig_w || target_h != orig_h {
-            decoded = decoded.resize_exact(target_w, target_h, resize_opts.filter.to_filter_type());
+            decoded = resize_image(decoded, target_w, target_h, resize_opts.filter);
         }
     }
 

@@ -194,6 +194,8 @@
     <string name="settings_haptics_sub">Tactile feedback for controls and compare slider</string>
     <string name="settings_auto_convert_title">Auto-convert on import</string>
     <string name="settings_auto_convert_sub">Start converting right after picking or sharing</string>
+    <string name="settings_auto_save_batch_title">Auto-save finished batches</string>
+    <string name="settings_auto_save_batch_sub">Save outputs directly when a batch completes</string>
     <string name="settings_pro_default_title">Advanced codec options</string>
     <string name="settings_pro_default_sub">Keep extra codec controls expanded in Tune</string>
     <string name="settings_output">Output</string>
@@ -225,6 +227,13 @@
     <string name="batch_status_pending">Ready</string>
     <string name="batch_status_working">Converting…</string>
     <string name="batch_status_done">Done</string>
+    <string name="batch_notif_channel">Batch conversions</string>
+    <string name="batch_notif_channel_desc">Shows progress while converting images in the background</string>
+    <string name="batch_notif_title">Converting images</string>
+    <string name="batch_notif_progress">%1$d of %2$d · %3$s</string>
+    <string name="batch_notif_complete">Converted %1$d of %2$d images</string>
+    <string name="batch_notif_complete_saved">Converted and saved %1$d of %2$d images</string>
+    <string name="batch_notif_complete_errors">%1$d converted · %2$d failed</string>
 
     <!-- Accessibility -->
     <string name="cd_original_preview">Original image preview: %1$s</string>

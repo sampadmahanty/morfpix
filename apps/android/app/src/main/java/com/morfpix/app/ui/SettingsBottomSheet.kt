@@ -3,26 +3,20 @@ package com.morfpix.app.ui
 import android.content.pm.PackageManager
 import android.net.Uri
 import android.os.Build
-import androidx.annotation.DrawableRes
 import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.selection.selectableGroup
-import androidx.compose.foundation.selection.toggleable
-import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.input.InputTransformation
 import androidx.compose.foundation.text.input.TextFieldLineLimits
@@ -44,7 +38,6 @@ import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.SheetValue
 import androidx.compose.material3.SuggestionChip
 import androidx.compose.material3.Surface
-import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.ToggleButton
@@ -57,15 +50,11 @@ import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.Shape
-import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
-import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -77,9 +66,6 @@ import com.morfpix.app.R
 import com.morfpix.app.ThemeMode
 import kotlinx.coroutines.flow.distinctUntilChanged
 
-private val OuterRadius = 24.dp
-private val InnerRadius = 4.dp
-private val GroupItemGap = 2.dp
 private val FilenameTokens = listOf("{name}", "{format}", "{w}", "{h}", "{q}")
 
 @OptIn(
@@ -102,13 +88,8 @@ fun SettingsBottomSheet(
     val haptics = LocalHapticFeedback.current
     val prefs = state.appPrefs
     val hapticsEnabled = prefs.hapticsEnabled
-    val isDark = MaterialTheme.colorScheme.surface.luminance() < 0.4f
     val sheetColor = MaterialTheme.colorScheme.surfaceContainerLow
-    val cardColor = if (isDark) {
-        MaterialTheme.colorScheme.surfaceContainerHigh
-    } else {
-        MaterialTheme.colorScheme.surfaceContainerLowest
-    }
+    val cardColor = groupedCardContainerColor()
 
     val appVersionName = remember(context) {
         runCatching {
@@ -191,12 +172,12 @@ fun SettingsBottomSheet(
                 verticalArrangement = Arrangement.spacedBy(18.dp),
             ) {
                 // Appearance
-                SettingsSection(title = stringResource(R.string.settings_appearance)) {
+                GroupedSection(title = stringResource(R.string.settings_appearance)) {
                     val hasDynamicColor = Build.VERSION.SDK_INT >= Build.VERSION_CODES.S
                     val count = if (hasDynamicColor) 2 else 1
 
                     Surface(
-                        shape = settingsItemShape(0, count),
+                        shape = groupedItemShape(0, count),
                         color = cardColor,
                         modifier = Modifier.fillMaxWidth(),
                     ) {
@@ -210,7 +191,7 @@ fun SettingsBottomSheet(
                                 verticalAlignment = Alignment.CenterVertically,
                                 horizontalArrangement = Arrangement.spacedBy(14.dp),
                             ) {
-                                SettingsIconBadge(iconRes = R.drawable.ic_palette)
+                                GroupedIconBadge(iconRes = R.drawable.ic_palette)
                                 Text(
                                     text = stringResource(R.string.settings_theme_label),
                                     style = MaterialTheme.typography.bodyLarge,
@@ -257,8 +238,8 @@ fun SettingsBottomSheet(
                     }
 
                     if (hasDynamicColor) {
-                        SettingsSwitchCard(
-                            shape = settingsItemShape(1, count),
+                        GroupedSwitchCard(
+                            shape = groupedItemShape(1, count),
                             containerColor = cardColor,
                             iconRes = null,
                             title = stringResource(R.string.settings_dynamic_color_title),
@@ -273,9 +254,9 @@ fun SettingsBottomSheet(
                 }
 
                 // Workflow
-                SettingsSection(title = stringResource(R.string.settings_workflow)) {
-                    SettingsSwitchCard(
-                        shape = settingsItemShape(0, 3),
+                GroupedSection(title = stringResource(R.string.settings_workflow)) {
+                    GroupedSwitchCard(
+                        shape = groupedItemShape(0, 4),
                         containerColor = cardColor,
                         iconRes = R.drawable.ic_vibration,
                         title = stringResource(R.string.settings_haptics_title),
@@ -288,8 +269,8 @@ fun SettingsBottomSheet(
                             vm.updateAppPrefs { copy(hapticsEnabled = enabled) }
                         },
                     )
-                    SettingsSwitchCard(
-                        shape = settingsItemShape(1, 3),
+                    GroupedSwitchCard(
+                        shape = groupedItemShape(1, 4),
                         containerColor = cardColor,
                         iconRes = R.drawable.ic_bolt,
                         title = stringResource(R.string.settings_auto_convert_title),
@@ -300,8 +281,20 @@ fun SettingsBottomSheet(
                             vm.updateAppPrefs { copy(autoConvertOnImport = enabled) }
                         },
                     )
-                    SettingsSwitchCard(
-                        shape = settingsItemShape(2, 3),
+                    GroupedSwitchCard(
+                        shape = groupedItemShape(2, 4),
+                        containerColor = cardColor,
+                        iconRes = R.drawable.ic_download,
+                        title = stringResource(R.string.settings_auto_save_batch_title),
+                        subtitle = stringResource(R.string.settings_auto_save_batch_sub),
+                        checked = prefs.autoSaveBatch,
+                        onCheckedChange = { enabled ->
+                            tick()
+                            vm.updateAppPrefs { copy(autoSaveBatch = enabled) }
+                        },
+                    )
+                    GroupedSwitchCard(
+                        shape = groupedItemShape(3, 4),
                         containerColor = cardColor,
                         iconRes = R.drawable.ic_tune,
                         title = stringResource(R.string.settings_pro_default_title),
@@ -315,9 +308,9 @@ fun SettingsBottomSheet(
                 }
 
                 // Output
-                SettingsSection(title = stringResource(R.string.settings_output)) {
+                GroupedSection(title = stringResource(R.string.settings_output)) {
                     Surface(
-                        shape = settingsItemShape(0, 2),
+                        shape = groupedItemShape(0, 2),
                         color = cardColor,
                         modifier = Modifier.fillMaxWidth(),
                     ) {
@@ -332,7 +325,7 @@ fun SettingsBottomSheet(
                                 verticalAlignment = Alignment.CenterVertically,
                                 horizontalArrangement = Arrangement.spacedBy(14.dp),
                             ) {
-                                SettingsIconBadge(iconRes = R.drawable.ic_folder)
+                                GroupedIconBadge(iconRes = R.drawable.ic_folder)
                                 Column(modifier = Modifier.weight(1f)) {
                                     Text(
                                         text = stringResource(R.string.settings_save_dest_title),
@@ -392,7 +385,7 @@ fun SettingsBottomSheet(
                     }
 
                     Surface(
-                        shape = settingsItemShape(1, 2),
+                        shape = groupedItemShape(1, 2),
                         color = cardColor,
                         modifier = Modifier.fillMaxWidth(),
                     ) {
@@ -490,9 +483,9 @@ fun SettingsBottomSheet(
                 }
 
                 // Performance
-                SettingsSection(title = stringResource(R.string.settings_performance)) {
+                GroupedSection(title = stringResource(R.string.settings_performance)) {
                     Surface(
-                        shape = settingsItemShape(0, 1),
+                        shape = groupedItemShape(0, 1),
                         color = cardColor,
                         modifier = Modifier.fillMaxWidth(),
                     ) {
@@ -554,9 +547,9 @@ fun SettingsBottomSheet(
                 }
 
                 // Storage
-                SettingsSection(title = stringResource(R.string.settings_storage)) {
+                GroupedSection(title = stringResource(R.string.settings_storage)) {
                     Surface(
-                        shape = settingsItemShape(0, 1),
+                        shape = groupedItemShape(0, 1),
                         color = cardColor,
                         modifier = Modifier.fillMaxWidth(),
                     ) {
@@ -568,7 +561,7 @@ fun SettingsBottomSheet(
                             verticalAlignment = Alignment.CenterVertically,
                             horizontalArrangement = Arrangement.spacedBy(14.dp),
                         ) {
-                            SettingsIconBadge(iconRes = R.drawable.ic_delete)
+                            GroupedIconBadge(iconRes = R.drawable.ic_delete)
                             Column(modifier = Modifier.weight(1f)) {
                                 Text(
                                     text = stringResource(R.string.settings_cache_title),
@@ -600,23 +593,23 @@ fun SettingsBottomSheet(
                 }
 
                 // About
-                SettingsSection(title = stringResource(R.string.settings_about)) {
-                    SettingsInfoCard(
-                        shape = settingsItemShape(0, 3),
+                GroupedSection(title = stringResource(R.string.settings_about)) {
+                    GroupedInfoCard(
+                        shape = groupedItemShape(0, 3),
                         containerColor = cardColor,
                         iconRes = R.drawable.ic_info,
                         label = stringResource(R.string.settings_app_version_label),
                         value = appVersionName,
                     )
-                    SettingsInfoCard(
-                        shape = settingsItemShape(1, 3),
+                    GroupedInfoCard(
+                        shape = groupedItemShape(1, 3),
                         containerColor = cardColor,
                         iconRes = null,
                         label = stringResource(R.string.settings_engine_version_label),
                         value = state.engineVersion,
                     )
-                    SettingsInfoCard(
-                        shape = settingsItemShape(2, 3),
+                    GroupedInfoCard(
+                        shape = groupedItemShape(2, 3),
                         containerColor = cardColor,
                         iconRes = null,
                         label = stringResource(R.string.settings_processing_label),
@@ -624,160 +617,6 @@ fun SettingsBottomSheet(
                     )
                 }
             }
-        }
-    }
-}
-
-private fun settingsItemShape(index: Int, count: Int): Shape {
-    if (count <= 1) return RoundedCornerShape(OuterRadius)
-    return when (index) {
-        0 -> RoundedCornerShape(
-            topStart = OuterRadius,
-            topEnd = OuterRadius,
-            bottomStart = InnerRadius,
-            bottomEnd = InnerRadius,
-        )
-        count - 1 -> RoundedCornerShape(
-            topStart = InnerRadius,
-            topEnd = InnerRadius,
-            bottomStart = OuterRadius,
-            bottomEnd = OuterRadius,
-        )
-        else -> RoundedCornerShape(InnerRadius)
-    }
-}
-
-@Composable
-private fun SettingsSection(
-    title: String,
-    content: @Composable () -> Unit,
-) {
-    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-        Text(
-            text = title,
-            style = MaterialTheme.typography.labelLarge,
-            fontWeight = FontWeight.SemiBold,
-            color = MaterialTheme.colorScheme.primary,
-            modifier = Modifier.padding(horizontal = 12.dp),
-        )
-        Column(verticalArrangement = Arrangement.spacedBy(GroupItemGap)) {
-            content()
-        }
-    }
-}
-
-@Composable
-private fun SettingsIconBadge(
-    @DrawableRes iconRes: Int,
-) {
-    Surface(
-        shape = CircleShape,
-        color = MaterialTheme.colorScheme.secondaryContainer,
-        modifier = Modifier.size(36.dp),
-    ) {
-        Box(contentAlignment = Alignment.Center) {
-            Icon(
-                painter = painterResource(iconRes),
-                contentDescription = null,
-                tint = MaterialTheme.colorScheme.onSecondaryContainer,
-                modifier = Modifier.size(18.dp),
-            )
-        }
-    }
-}
-
-@Composable
-private fun SettingsSwitchCard(
-    shape: Shape,
-    containerColor: Color,
-    @DrawableRes iconRes: Int?,
-    title: String,
-    subtitle: String,
-    checked: Boolean,
-    onCheckedChange: (Boolean) -> Unit,
-) {
-    Surface(
-        shape = shape,
-        color = containerColor,
-        modifier = Modifier.fillMaxWidth(),
-    ) {
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .heightIn(min = 68.dp)
-                .toggleable(
-                    value = checked,
-                    role = Role.Switch,
-                    onValueChange = onCheckedChange,
-                )
-                .padding(horizontal = 16.dp, vertical = 12.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(14.dp),
-        ) {
-            if (iconRes != null) {
-                SettingsIconBadge(iconRes = iconRes)
-            } else {
-                Spacer(modifier = Modifier.width(36.dp))
-            }
-            Column(modifier = Modifier.weight(1f)) {
-                Text(
-                    text = title,
-                    style = MaterialTheme.typography.bodyLarge,
-                    fontWeight = FontWeight.Medium,
-                )
-                Text(
-                    text = subtitle,
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
-            }
-            Switch(
-                checked = checked,
-                onCheckedChange = null,
-            )
-        }
-    }
-}
-
-@Composable
-private fun SettingsInfoCard(
-    shape: Shape,
-    containerColor: Color,
-    @DrawableRes iconRes: Int?,
-    label: String,
-    value: String,
-) {
-    Surface(
-        shape = shape,
-        color = containerColor,
-        modifier = Modifier.fillMaxWidth(),
-    ) {
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .heightIn(min = 54.dp)
-                .padding(horizontal = 16.dp, vertical = 12.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(14.dp),
-        ) {
-            if (iconRes != null) {
-                SettingsIconBadge(iconRes = iconRes)
-            } else {
-                Spacer(modifier = Modifier.width(36.dp))
-            }
-            Text(
-                text = label,
-                style = MaterialTheme.typography.bodyLarge,
-                fontWeight = FontWeight.Medium,
-                modifier = Modifier.weight(1f),
-            )
-            Text(
-                text = value,
-                style = MaterialTheme.typography.bodyMedium,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-            )
         }
     }
 }
