@@ -322,6 +322,7 @@ pub struct ConversionOptions {
     pub gif: GifOptions,
     pub bmp: BmpOptions,
     pub svg: SvgOptions,
+    pub preserve_exif: bool,
 }
 
 impl Default for ConversionOptions {
@@ -338,6 +339,7 @@ impl Default for ConversionOptions {
             gif: GifOptions::default(),
             bmp: BmpOptions::default(),
             svg: SvgOptions::default(),
+            preserve_exif: false,
         }
     }
 }

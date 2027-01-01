@@ -55,6 +55,12 @@
     <string name="empty_title">Pick or share an image</string>
     <string name="empty_subtitle">JPEG, PNG, WebP, AVIF, JXL, GIF, BMP, SVG</string>
     <string name="privacy_badge">EXIF stripped · sRGB</string>
+    <string name="privacy_badge_exif_kept">EXIF kept · sRGB</string>
+    <string name="section_metadata">Metadata</string>
+    <string name="exif_preserve_title">Preserve EXIF metadata</string>
+    <string name="exif_preserve_sub">Keep camera metadata for JPEG, PNG, and WebP (orientation normalized)</string>
+    <string name="exif_strip_note">EXIF/GPS metadata is stripped on re-encode and colors convert to sRGB.</string>
+    <string name="exif_preserve_note">EXIF is preserved for JPEG, PNG, and WebP (AVIF, JXL, GIF, and BMP omit EXIF). Orientation is reset to normal.</string>
     <string name="clipboard_empty">No image found in clipboard</string>
 
     <!-- Sections -->

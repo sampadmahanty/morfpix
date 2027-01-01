@@ -972,6 +972,10 @@ class MorfpixViewModel(application: Application) : AndroidViewModel(application)
         updateOptions(persist = true) { copy(resizeFilter = filter) }
     }
 
+    fun updatePreserveExif(preserve: Boolean) {
+        updateOptions(persist = true) { copy(preserveExif = preserve) }
+    }
+
     fun updateResizeWidth(raw: String) {
         val filtered = raw.filter(Char::isDigit).take(6)
         updateResize(filtered, _state.value.heightText)

@@ -170,6 +170,7 @@ data class EncodeOptions(
     val width: Int? = null,
     val height: Int? = null,
     val resizeFilter: ResizeFilterOption = ResizeFilterOption.LANCZOS3,
+    val preserveExif: Boolean = false,
 ) {
     /** True when any non-default advanced/pro codec or resampling flag is active. */
     val hasProOverrides: Boolean
@@ -284,6 +285,9 @@ object MorfpixNative {
         val threads = options.threads.coerceIn(1, 8)
         val parts = mutableListOf<String>()
         parts += "\"format\":\"${options.format.id}\""
+        if (options.preserveExif) {
+            parts += "\"preserve_exif\":true"
+        }
         if (options.format.supportsQuality) {
             parts += "\"quality\":${options.quality.coerceIn(1, 100)}"
         }

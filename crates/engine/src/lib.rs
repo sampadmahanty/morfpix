@@ -6,9 +6,10 @@ pub use codec::{encode_image, encode_image_with_options};
 pub use pipeline::{
     calculate_resize_dimensions, convert, convert_with_base_dir, decode_image,
     decode_image_with_format, detect_format, estimate_memory_from_header, estimate_memory_usage,
-    estimate_memory_usage_with_options, is_animated, read_image_dimensions, resize_image,
-    validate_dimensions, MAX_IMAGE_ALLOC, MAX_IMAGE_HEIGHT, MAX_IMAGE_PIXELS, MAX_IMAGE_WIDTH,
-    MAX_INPUT_FILE_SIZE, MAX_REASONABLE_MEMORY_ESTIMATE, MAX_SVG_DECOMPRESSED_SIZE, MAX_SVG_SCALE,
+    estimate_memory_usage_with_options, extract_exif, inject_exif, is_animated,
+    normalize_exif_orientation, read_image_dimensions, resize_image, validate_dimensions,
+    MAX_IMAGE_ALLOC, MAX_IMAGE_HEIGHT, MAX_IMAGE_PIXELS, MAX_IMAGE_WIDTH, MAX_INPUT_FILE_SIZE,
+    MAX_REASONABLE_MEMORY_ESTIMATE, MAX_SVG_DECOMPRESSED_SIZE, MAX_SVG_SCALE,
 };
 pub use types::*;
 

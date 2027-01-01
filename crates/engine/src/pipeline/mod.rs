@@ -1,5 +1,6 @@
 mod decode;
 mod detect;
+mod exif;
 
 pub use decode::{
     decode_image, decode_image_with_format, validate_dimensions, MAX_IMAGE_ALLOC, MAX_IMAGE_HEIGHT,
@@ -7,6 +8,7 @@ pub use decode::{
     MAX_SVG_DECOMPRESSED_SIZE, MAX_SVG_SCALE,
 };
 pub use detect::detect_format;
+pub use exif::{extract_exif, inject_exif, normalize_exif_orientation};
 
 use crate::codec::encode_image_with_options;
 use crate::types::{ConversionOptions, ConversionResult, ImageFormat, ResizeFilter};
@@ -431,6 +433,15 @@ pub fn convert_with_base_dir(
         });
     }
 
+    let preserved_exif = if options.preserve_exif {
+        exif::extract_exif(data, input_format).map(|mut raw| {
+            exif::normalize_exif_orientation(&mut raw);
+            raw
+        })
+    } else {
+        None
+    };
+
     let output = encode_image_with_options(
         &img,
         output_format,
@@ -443,6 +454,12 @@ pub fn convert_with_base_dir(
         &options.gif,
         &options.bmp,
     )?;
+
+    let output = if let Some(ref tiff) = preserved_exif {
+        exif::inject_exif(output, output_format, tiff)
+    } else {
+        output
+    };
 
     let output_size = output.len();
     let saved_bytes = input_size as i64 - output_size as i64;

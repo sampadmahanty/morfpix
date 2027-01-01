@@ -109,6 +109,7 @@ class SettingsStore(context: Context) {
             threads = prefs.getInt(KEY_THREADS, 2).coerceIn(1, 4),
             svgScale = prefs.getFloat(KEY_SVG_SCALE, 2f).coerceIn(1f, 4f),
             resizeFilter = resizeFilter,
+            preserveExif = prefs.getBoolean(KEY_PRESERVE_EXIF, false),
         )
 
         val themeId = prefs.getString(KEY_THEME_MODE, ThemeMode.SYSTEM.id)
@@ -158,6 +159,7 @@ class SettingsStore(context: Context) {
             .putInt(KEY_THREADS, options.threads.coerceIn(1, 4))
             .putFloat(KEY_SVG_SCALE, options.svgScale.coerceIn(1f, 4f))
             .putString(KEY_RESIZE_FILTER, options.resizeFilter.id)
+            .putBoolean(KEY_PRESERVE_EXIF, options.preserveExif)
             .putString(KEY_PRESET, preset?.name.orEmpty())
             .apply()
     }
@@ -216,6 +218,7 @@ class SettingsStore(context: Context) {
                     put("bmp_bpp", o.bmpBpp.id)
                     put("svg_scale", o.svgScale.toDouble())
                     put("resize_filter", o.resizeFilter.id)
+                    put("preserve_exif", o.preserveExif)
                     if (o.width != null) put("width", o.width)
                     if (o.height != null) put("height", o.height)
                 },
@@ -277,6 +280,7 @@ class SettingsStore(context: Context) {
                         resizeFilter = ResizeFilterOption.entries.firstOrNull {
                             it.id == obj.optString("resize_filter")
                         } ?: ResizeFilterOption.LANCZOS3,
+                        preserveExif = obj.optBoolean("preserve_exif", false),
                         width = if (obj.has("width")) obj.optInt("width").takeIf { it > 0 } else null,
                         height = if (obj.has("height")) obj.optInt("height").takeIf { it > 0 } else null,
                     )
@@ -317,6 +321,7 @@ class SettingsStore(context: Context) {
         const val KEY_THREADS = "last_threads"
         const val KEY_SVG_SCALE = "last_svg_scale"
         const val KEY_RESIZE_FILTER = "last_resize_filter"
+        const val KEY_PRESERVE_EXIF = "last_preserve_exif"
         const val KEY_PRESET = "last_preset"
         const val KEY_THEME_MODE = "pref_theme_mode"
         const val KEY_DYNAMIC_COLOR = "pref_dynamic_color"

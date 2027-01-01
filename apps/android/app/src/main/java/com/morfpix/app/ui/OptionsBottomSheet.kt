@@ -729,8 +729,23 @@ fun OptionsBottomSheet(
                     }
                 }
 
+                // Metadata (EXIF Remove / Preserve)
+                GroupedSection(title = stringResource(R.string.section_metadata)) {
+                    GroupedSwitchCard(
+                        shape = groupedItemShape(0, 1),
+                        containerColor = cardColor,
+                        iconRes = R.drawable.ic_info,
+                        title = stringResource(R.string.exif_preserve_title),
+                        subtitle = stringResource(R.string.exif_preserve_sub),
+                        checked = options.preserveExif,
+                        onCheckedChange = vm::updatePreserveExif,
+                    )
+                }
+
                 Text(
-                    text = stringResource(R.string.metadata_notice),
+                    text = stringResource(
+                        if (options.preserveExif) R.string.exif_preserve_note else R.string.exif_strip_note,
+                    ),
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                     modifier = Modifier.padding(horizontal = 12.dp),

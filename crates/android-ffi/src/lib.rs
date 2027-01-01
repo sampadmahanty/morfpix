@@ -1,7 +1,8 @@
 use morfpix_engine::{
     calculate_resize_dimensions, convert_with_base_dir, decode_image_with_format, detect_format,
-    encode_image, encode_image_with_options, is_animated, read_image_dimensions, resize_image,
-    ConversionOptions, ConversionResult, ImageFormat, ResizeFilter,
+    encode_image, encode_image_with_options, extract_exif, inject_exif, is_animated,
+    normalize_exif_orientation, read_image_dimensions, resize_image, ConversionOptions,
+    ConversionResult, ImageFormat, ResizeFilter,
 };
 use serde_json::json;
 use std::collections::HashMap;
@@ -321,6 +322,15 @@ fn convert_bytes_with_cancel(
         });
     }
 
+    let preserved_exif = if options.preserve_exif {
+        extract_exif(data, input_format).map(|mut raw| {
+            normalize_exif_orientation(&mut raw);
+            raw
+        })
+    } else {
+        None
+    };
+
     let output = encode_image_with_options(
         &decoded,
         output_format,
@@ -333,6 +343,12 @@ fn convert_bytes_with_cancel(
         &options.gif,
         &options.bmp,
     )?;
+
+    let output = if let Some(ref tiff) = preserved_exif {
+        inject_exif(output, output_format, tiff)
+    } else {
+        output
+    };
 
     if is_cancelled(cancel_flag) {
         return Err(CANCELLED_ERROR.to_string());

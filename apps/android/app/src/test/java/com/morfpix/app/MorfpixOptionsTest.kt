@@ -116,4 +116,16 @@ class MorfpixOptionsTest {
         assertTrue(EncodeOptions(format = OutputFormat.GIF, gifRepeatMode = GifRepeatMode.NONE).hasProOverrides)
         assertTrue(EncodeOptions(format = OutputFormat.BMP, bmpBpp = BmpBppOption.BPP8).hasProOverrides)
     }
+
+    @Test
+    fun buildOptionsJson_includesPreserveExifOnlyWhenEnabled() {
+        val defaultJson = MorfpixNative.buildOptionsJson(EncodeOptions(), isSvg = false)
+        assertFalse(defaultJson.contains("\"preserve_exif\""))
+
+        val preservedJson = MorfpixNative.buildOptionsJson(
+            EncodeOptions(format = OutputFormat.JPEG, preserveExif = true),
+            isSvg = false,
+        )
+        assertTrue(preservedJson.contains("\"preserve_exif\":true"))
+    }
 }
